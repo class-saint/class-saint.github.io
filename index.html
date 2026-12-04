@@ -1057,7 +1057,7 @@ function fillPays(t, a, b){
 // le prix bouge petit à petit pendant 40 secondes : les équipes ont le temps de réagir
 const boost = (sym, impact) => { boosts[sym] = {n:40, per:Math.pow(1+impact, 1/40) - 1}; };
 // « de Amazon » → « d'Amazon », « que Apple » → « qu'Apple »
-const elide = t => t.replace(/\b([Dd])e Le /g, '$1u ').replace(/\b([Dd])e Les /g, '$1es ').replace(/\b([Dd])e les (films|séries|parcs|jeux)/g, '$1es $2').replace(/\b([Àà]) Le /g, (m, a) => (a === 'À' ? 'Au ' : 'au ')).replace(/\b([Dd])e ([AEIOUÉaeiouéy])/g, "$1'$2").replace(/\b([Qq])ue ([AEIOUÉ])/g, "$1u'$2");
+const elide = t => t.replace(/(^|[\s«(—])([Dd])e Le /g, "$1$2u ").replace(/(^|[\s«(—])([Dd])e Les /g, "$1$2es ").replace(/(^|[\s«(—])([Dd])e les (films|séries|parcs|jeux)/g, "$1$2es $3").replace(/(^|[\s«(—])([Àà]) Le /g, (m, p, a) => p + (a === "À" ? "Au " : "au ")).replace(/(^|[\s«(—])([Dd])e ([AEIOUÉaeiouéy])/g, "$1$2\x27$3").replace(/(^|[\s«(—])([Qq])ue ([AEIOUÉ])/g, "$1$2u\x27$3");
 function weighted(list){ const tot = list.reduce((a,x) => a + x[1], 0); let r = Math.random()*tot; for (const [k,w] of list){ if ((r -= w) < 0) return k; } return list[0][0]; }
 function nextGap(){ const base = Math.max(45, ROUND()/7) / intensity(); return Math.round(rand(base*.8, base*1.2)); }
 
