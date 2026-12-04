@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bourse de la Classe</title>
-<meta name="description" content="Simulation boursière pour la classe : vraies entreprises, annonces inventées, 3 manches de 15 minutes.">
+<meta name="description" content="Simulation boursière pour la classe : vraies entreprises, annonces inventées comme dans la vraie vie, manches réglables par le prof.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>/* si unpkg est bloqué par le wifi de l'école, on essaie un autre site */ if (!window.mqtt) document.write('<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"><\/script>');</script>
 <style>
 /* Écran du prof (#prof) : graphiques, classement, annonces en bas. Sans # : page des équipes avec le code de la partie. */
 :root{
@@ -108,6 +109,25 @@ h1 span{color:var(--news)}
 .flash .txt{font-family:var(--f-display);font-size:clamp(17px,2.2vw,28px);font-weight:700;line-height:1.25;text-wrap:balance;min-width:0;overflow-wrap:anywhere}
 .flash .txt small{display:block;font-family:var(--f-body);font-weight:500;font-size:14px;color:var(--muted);margin-top:4px}
 .flash .txt .num{color:var(--news)}
+.flash .txt .body{display:block;font-family:var(--f-body);font-weight:500;font-size:clamp(14px,1.35vw,18px);line-height:1.4;margin-top:5px;text-wrap:pretty}
+.flash .txt .why{display:block;font-family:var(--f-body);font-weight:500;font-size:13px;line-height:1.4;color:#d7dee6;margin-top:5px}
+.flash .txt .why b{color:var(--news)}
+.news-list .src{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.cfg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:center;font-size:13px}
+.cfg select:disabled{opacity:.6;cursor:not-allowed}
+.medal{display:inline-block;border:1px solid var(--news);color:var(--news);background:rgba(255,176,32,.08);border-radius:4px;padding:3px 8px;font-size:12px;font-weight:600;margin:2px 4px 2px 0}
+.medal.off{border-color:var(--line);color:var(--muted);background:none;font-weight:500}
+.recaps{display:flex;flex-direction:column;gap:10px;max-height:320px;overflow-y:auto}
+.recaps .rc{border-top:1px solid var(--line);padding-top:8px;font-size:13px}
+.recaps .rc:first-child{border-top:0;padding-top:0}
+.mission{border:1px dashed var(--news);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.4}
+.mission.ok{border-style:solid;border-color:var(--up)}
+.mission b{color:var(--news)} .mission.ok b{color:var(--up)}
+.recap-card .big{font-family:var(--f-display);font-size:28px;font-weight:700}
+.recap-card ul{margin:8px 0;padding-left:18px;line-height:1.6}
+.recap-card .defi{border-left:3px solid var(--news);padding:6px 10px;margin-top:10px;background:var(--bg);border-radius:0 6px 6px 0}
+.recap-card .rec{color:var(--up);font-weight:700}
+.recap-card li span{white-space:nowrap}
 .flash .next{text-align:right;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}
 .flash .next b{display:block;font-family:var(--f-num);font-size:26px;color:var(--fg);letter-spacing:0}
 .flash .next .go{font-size:20px;padding:12px 26px;text-transform:none;letter-spacing:0}
@@ -233,8 +253,26 @@ h1 span{color:var(--news)}
         <button id="wipeBtn" type="button">Effacer toutes les équipes</button>
       </section>
       <section class="panel">
+        <h2>Réglages de la partie</h2>
+        <div class="cfg">
+          <label for="cfgCash">Argent de départ par équipe</label><select id="cfgCash"></select>
+          <label for="cfgMan">Nombre de manches</label><select id="cfgMan"></select>
+          <label for="cfgRound">Durée d'une manche</label><select id="cfgRound"></select>
+        </div>
+        <p class="note" id="cfgNote"></p>
+      </section>
+      <section class="panel" id="missionPanel" hidden>
+        <h2>Mission de la manche</h2>
+        <p class="note" id="missionTxt"></p>
+      </section>
+      <section class="panel">
         <h2>Classement des équipes</h2>
         <table class="board"><tbody id="board"></tbody></table>
+      </section>
+      <section class="panel" id="recapPanel" hidden>
+        <h2>Bilans et médailles</h2>
+        <p class="note">Chaque équipe voit seulement son propre bilan sur son appareil.</p>
+        <div class="recaps" id="recaps"></div>
       </section>
       <section class="panel">
         <h2>Palmarès du marché</h2>
@@ -276,7 +314,14 @@ h1 span{color:var(--news)}
 
 <script>
 (() => {
-const START_CASH = 100000, MANCHES = 3, ROUND = 15*60, MAXH = 420;
+const MAXH = 420;
+// Réglages choisis par le prof avant la partie (argent de départ, nombre et durée des manches)
+const CFG_DEF = {cash:100000, manches:3, round:15*60};
+const CASH_OPTS = [10000, 50000, 100000, 250000, 1000000], MANCHE_OPTS = [1,2,3,4,5], ROUND_OPTS = [5,10,15,20,25];
+const CASH = () => V.cfg.cash, MANCHES = () => V.cfg.manches, ROUND = () => V.cfg.round;
+const cleanCfg = c => ({cash:CASH_OPTS.includes(+(c&&c.cash)) ? +c.cash : CFG_DEF.cash,
+  manches:MANCHE_OPTS.includes(+(c&&c.manches)) ? +c.manches : CFG_DEF.manches,
+  round:ROUND_OPTS.includes(+(c&&c.round)/60) ? +c.round : CFG_DEF.round});
 // Lien secret de l'écran du prof : ne le donne à personne.
 const PROF_KEY = 'prof-k7m2x9';
 const ROLE = location.hash === '#' + PROF_KEY ? 'host' : 'player';
@@ -511,21 +556,22 @@ const GENERIC = {
 const usedTpl = (() => { try { return JSON.parse(localStorage.getItem('bdlc-tpl-used') || '[]'); } catch(e){ return []; } })();
 const seenTxt = (() => { try { return new Set(JSON.parse(localStorage.getItem('bdlc-news-seen') || '[]')); } catch(e){ return new Set(); } })();
 const pickOne = a => a[Math.floor(Math.random()*a.length)];
-const PREFIX = ['Flash info','Dernière minute','Selon un journal financier','Info exclusive','Communiqué officiel','À la une'];
-function fillText(t, sym, pos){
+// ctx (facultatif) : garde le même pays et le même produit entre une rumeur et sa suite
+function fillText(t, sym, pos, ctx){
   const fr = n => n.toLocaleString('fr-CA');
-  return fillPays(t.replace(/\{nom\}/g, NOM[sym] || '').replace(/\{prod\}/g, () => pickOne(PROD[sym] || ['ses produits']))
+  const prod = () => ctx && ctx.prod ? ctx.prod : pickOne(PROD[sym] || ['ses produits']);
+  return fillPays(t.replace(/\{nom\}/g, NOM[sym] || '').replace(/\{prod\}/g, prod).replace(/\{rival\}/g, RIVAL[sym] || 'un concurrent')
     .replace(/\{n:(\d+)-(\d+)\}/g, (m,a,b) => fr(+a + Math.floor(Math.random()*(+b - +a + 1))))
-    .replace(/\{suite\}/g, () => pickOne(SUITE[pos ? 'pos' : 'neg'])))
-    .replace(/\bde le /g, 'du ').replace(/\bde les /g, 'des ').replace(/ à le /g, ' au ').replace(/ à les /g, ' aux ');
+    .replace(/\{suite\}/g, () => pickOne(SUITE[pos ? 'pos' : 'neg'])), ctx && ctx.a, ctx && ctx.b)
+    .replace(/\bde le /g, 'du ').replace(/\bde les /g, 'des ').replace(/ à le /g, ' au ').replace(/ à les /g, ' aux ')
+    .replace(/^./, c => c.toUpperCase());
 }
-// Ajoute parfois « Flash info : » au début et une conséquence à la fin : encore plus de variété.
+// Ajoute parfois une conséquence à la fin : encore plus de variété.
 const SUITE_M = {pos:['Les investisseurs sont de bonne humeur.','Les indices boursiers grimpent partout dans le monde.','Les experts parlent d\'une belle journée en bourse.'],
   neg:['Les investisseurs sont nerveux.','Les indices boursiers reculent partout dans le monde.','Les experts conseillent d\'être prudent.']};
 function dress(tpl, txt, pos, sym){
   const su = sym ? SUITE : SUITE_M;
   if (!tpl.includes('{suite}') && Math.random() < 0.7) txt += ' ' + pickOne(su[pos ? 'pos' : 'neg']);
-  if (Math.random() < 0.55) txt = pickOne(PREFIX) + ' : ' + txt;
   return txt;
 }
 // Choisit un modèle peu utilisé, le remplit, et recommence si la phrase a déjà été vue dans une partie précédente.
@@ -534,12 +580,179 @@ function uniqueNews(templates, sym, pos){
   for (let k = 0; k < 40; k++){
     const fresh = templates.filter(t => !usedTpl.includes(t)), tpl = pickOne(fresh.length ? fresh : templates);
     const txt = dress(tpl, fillText(tpl, sym, pos), pos, sym);
-    if (!seenTxt.has(txt) || k === 39){ best = txt; usedTpl.push(tpl); break; }
+    if ((!seenTxt.has(txt) && !memHas('h', txt)) || k === 39){ best = txt; usedTpl.push(tpl); break; }
   }
   while (usedTpl.length > 220) usedTpl.shift();
   seenTxt.add(best); const arr = [...seenTxt].slice(-4000); seenTxt.clear(); arr.forEach(x => seenTxt.add(x));
   try { localStorage.setItem('bdlc-tpl-used', JSON.stringify(usedTpl)); localStorage.setItem('bdlc-news-seen', JSON.stringify(arr)); } catch(e){}
   return best;
+}
+
+/* ---------- Annonces « comme dans la vraie vie » ----------
+   Comme sur les vrais fils d'information de la bourse : un titre, des chiffres précis (« on attendait… »),
+   une source, l'heure du marché, et un « Pourquoi ? » pour comprendre l'effet sur l'action.
+   Les sources et les banques sont INVENTÉES. */
+const SOURCES = ['Le Fil Boursier','Agence Éco-Presse','Journal des Marchés','Radio-Bourse','Le Courrier Financier','Info-Marchés Express','Télé-Finances'];
+const BANQUES = ['la Banque Boréale','Atlas Capital','Duval & Associés','Valeurs Horizon','la Banque du Nord-Est','Courtage Belvédère','Cartier Finance'];
+// un trimestre « normal » pour chaque entreprise, en milliards de dollars : [ventes, profit]
+const FIN = {AAPL:[95,24], TSLA:[25,2.2], BA:[20,1.1], MCD:[6.6,2.1], NKE:[12,1.3], NTDOY:[4,0.9], AMZN:[160,15], DIS:[23,2.4]};
+const RIVAL = {AAPL:'Samsung', TSLA:'un constructeur chinois de voitures électriques', BA:'Airbus', MCD:'Burger King', NKE:'Adidas', NTDOY:'Sony (PlayStation)', AMZN:'Walmart', DIS:'Netflix'};
+const nb = (x, dec) => x.toLocaleString('fr-CA', {minimumFractionDigits:dec, maximumFractionDigits:dec});
+const G = x => x >= 1 ? `${nb(x, x < 10 ? 1 : 0)} milliard${x >= 2 ? 's' : ''} de dollars` : `${nb(Math.round(x*100)*10, 0)} millions de dollars`;
+const marketClock = () => {
+  const f = Math.min(1, Math.max(0, (V.t - V.roundStart) / ROUND())), m = 570 + Math.round(f*390); // 9 h 30 → 16 h 00
+  return `Jour ${V.manche} · ${Math.floor(m/60)} h ${String(m%60).padStart(2,'0')}`;
+};
+const mkNews = (o) => Object.assign({t:V.t, clk:marketClock(), src:pickOne(SOURCES)}, o);
+const newCtx = sym => ({a:pickPays(), b:pickPays(), prod:pickOne(PROD[sym] || ['ses produits'])});
+
+// --- Résultats trimestriels : on compare toujours aux attentes des experts ---
+const AVENIR_DUR = ['les clients dépensent moins','le prix des matières premières monte','le dollar américain est trop fort','un nouveau concurrent arrive sur le marché','les usines tournent moins vite'];
+const CAUSE_RATE = ['Les ventes de {prod} ont été plus faibles que prévu.','Les coûts de fabrication ont beaucoup augmenté.','Les ventes {en} ont reculé.','L\'entreprise a dépensé beaucoup pour se préparer à l\'avenir.'];
+function newsEarnings(d){
+  const n = d.name, [v0,p0] = FIN[d.sym], expV = v0*rand(.95,1.08), expP = p0*rand(.9,1.1), r = Math.random();
+  let o;
+  if (r < .4){
+    const s = rand(.06,.25), p = expP*(1+s);
+    o = {pos:true, imp:.06 + s*.5, title:`${n} bat les attentes des experts`,
+      text:`Profit du trimestre : ${G(p)}. Les experts attendaient ${G(expP)}. Ventes : ${G(expV*(1+s/3))}. ${n} prévoit aussi un très bon prochain trimestre.`,
+      why:'En bourse, ce qui compte, c\'est la surprise. Faire mieux que prévu fait monter l\'action.'};
+  } else if (r < .6){
+    const p = expP*(1+rand(.03,.1));
+    o = {pos:false, imp:-rand(.06,.12), title:`${n} bat les attentes… mais l'action recule`,
+      text:`Profit : ${G(p)}, un peu plus que les ${G(expP)} attendus. Mais ${n} prévient que le prochain trimestre sera plus difficile : ${pickOne(AVENIR_DUR)}.`,
+      why:'Les investisseurs regardent surtout l\'avenir. De bons résultats ne suffisent pas si les prévisions sont mauvaises.'};
+  } else if (r < .85){
+    const s = rand(.08,.3), p = expP*(1-s);
+    o = {pos:false, imp:-(.06 + s*.4), title:`${n} déçoit : profit sous les attentes`,
+      text:`Profit du trimestre : ${G(p)}, alors que les experts attendaient ${G(expP)}. ${fillText(pickOne(CAUSE_RATE), d.sym, false)}`,
+      why:'Faire moins bien que prévu, c\'est une mauvaise surprise : beaucoup d\'investisseurs vendent.'};
+  } else {
+    const p = expP*(1-rand(.04,.12));
+    o = {pos:true, imp:rand(.05,.1), title:`${n} rate ses chiffres, mais rassure pour la suite`,
+      text:`Profit : ${G(p)} (on attendait ${G(expP)}). Mais ${n} annonce que ses commandes ont beaucoup augmenté et prévoit une forte hausse des ventes l'an prochain.`,
+      why:'L\'avenir compte plus que le passé : de bonnes prévisions peuvent faire monter l\'action malgré un trimestre raté.'};
+  }
+  o.src = pickOne([`Résultats officiels de ${n}`, pickOne(SOURCES)]);
+  return o;
+}
+// --- Analystes : une banque change sa recommandation et donne un « prix cible » ---
+const RAISON_ANA = {pos:['Selon l\'analyste, les ventes de {prod} vont dépasser les prévisions.','L\'analyste trouve que l\'action n\'est pas chère pour une entreprise de cette qualité.','L\'analyste pense que les profits vont grimper l\'an prochain.'],
+  neg:['Selon l\'analyste, l\'action est devenue trop chère.','L\'analyste s\'inquiète de la concurrence de {rival}.','L\'analyste pense que les ventes de {prod} vont ralentir.']};
+function newsAnalyst(d){
+  const n = d.name, p = priceOf(d.sym), up = Math.random() < .6, bank = cap(pickOne(BANQUES));
+  const target = Math.round(p*(up ? rand(1.12,1.3) : rand(.78,.92)));
+  const from = up ? pickOne(['« Conserver »','« Vendre »']) : pickOne(['« Acheter »','« Conserver »']);
+  const to = up ? '« Acheter »' : from === '« Acheter »' ? '« Conserver »' : '« Vendre »';
+  return {pos:up, imp:up ? rand(.04,.09) : -rand(.04,.08),
+    title: up ? `${bank} conseille maintenant d'acheter ${n}` : `${bank} ne conseille plus ${n}`,
+    text:`${bank} fait passer sa note sur ${n} de ${from} à ${to}. Son prix cible : ${target} $ par action (elle vaut ${money(p)} en ce moment). ${fillText(pickOne(RAISON_ANA[up?'pos':'neg']), d.sym, up)}`,
+    why:'Le prix cible, c\'est le prix qu\'un analyste pense que l\'action vaudra dans un an. Beaucoup d\'investisseurs suivent ces conseils… mais les analystes se trompent souvent !',
+    src:`Note d'analyste · ${bank}`};
+}
+// --- Dirigeants qui achètent ou vendent leurs propres actions ---
+function newsInsider(d){
+  const n = d.name, up = Math.random() < .6, k = Math.round(rand(up?2:10, up?15:80));
+  return up
+    ? {pos:true, imp:rand(.03,.06), title:`Le patron de ${n} achète ses propres actions`,
+       text:`Le patron de ${n} vient d'acheter pour ${k} millions de dollars d'actions de sa propre entreprise, avec son argent personnel.`,
+       why:'Quand un dirigeant achète avec son propre argent, c\'est souvent qu\'il croit que l\'action va monter. Il connaît très bien son entreprise !',
+       src:'Déclaration officielle aux autorités de la bourse'}
+    : {pos:false, imp:-rand(.02,.05), title:`Une dirigeante de ${n} vend ses actions`,
+       text:`La directrice financière de ${n} a vendu pour ${k} millions de dollars de ses actions de l'entreprise.`,
+       why:'Un dirigeant peut vendre pour plein de raisons, mais les investisseurs se demandent s\'il sait quelque chose de mauvais.',
+       src:'Déclaration officielle aux autorités de la bourse'};
+}
+// --- Concurrents : un problème chez l'un peut aider l'autre ---
+const RIVAL_NEWS = {pos:['{rival} rappelle des millions de produits à cause d\'un défaut.','{rival} annonce des résultats catastrophiques et ferme des usines.','Une grève paralyse {rival} pendant deux semaines.'],
+  neg:['{rival} lance un produit moins cher et plus moderne que ceux de {nom}.','{rival} baisse fortement ses prix pour attirer les clients de {nom}.','{rival} signe le grand contrat que {nom} voulait {en}.']};
+function newsRival(d){
+  const n = d.name, up = Math.random() < .55, r = cap(RIVAL[d.sym]);
+  return up
+    ? {pos:true, imp:rand(.04,.08), title:`Gros problèmes chez ${r}, concurrent de ${n}`,
+       text:`${fillText(pickOne(RIVAL_NEWS.pos), d.sym, true)} Ses clients pourraient se tourner vers ${n}.`,
+       why:'Quand un concurrent a des problèmes, ses clients peuvent venir chez toi. C\'est bon pour l\'action.'}
+    : {pos:false, imp:-rand(.04,.08), title:`${r} s'attaque à ${n}`,
+       text:fillText(pickOne(RIVAL_NEWS.neg), d.sym, false),
+       why:'La concurrence oblige à baisser les prix ou à perdre des clients : les profits risquent de baisser.'};
+}
+// --- Rumeurs : elles font bouger l'action… puis la vérité arrive environ une minute plus tard ---
+const RUMEURS = [
+  {pos:true, r:'{nom} serait sur le point de signer un contrat géant avec le gouvernement {de}.', y:'C\'est officiel : {nom} signe un contrat de {n:5-20} milliards de dollars avec {pays}.', no:'Le gouvernement {de} dément : aucun contrat n\'a été signé avec {nom}.'},
+  {pos:true, r:'{nom} préparerait en secret une nouvelle version de {prod}, plus puissante que jamais.', y:'C\'est officiel : {nom} présente la nouvelle version de {prod}, et les précommandes s\'envolent.', no:'{nom} dément : aucune nouvelle version de {prod} n\'est prévue cette année.'},
+  {pos:true, r:'Un fonds d\'investissement géant achèterait en secret des millions d\'actions de {nom}.', y:'Confirmé : le fonds possède maintenant {n:3-7} % de {nom} et dit avoir « très confiance ».', no:'Faux : le fonds d\'investissement dit qu\'il n\'a jamais acheté d\'actions de {nom}.'},
+  {pos:true, r:'{nom} serait sur le point de s\'installer {en}, un tout nouveau marché pour l\'entreprise.', y:'C\'est officiel : {nom} arrive {en} avec {n:50-300} points de vente.', no:'{nom} dément : aucun projet {en} pour l\'instant.'},
+  {pos:false, r:'Le patron de {nom} pourrait quitter l\'entreprise, selon des employés.', y:'Confirmé : le patron de {nom} démissionne. L\'entreprise cherche un remplaçant.', no:'{nom} dément : le patron reste en poste et présente un plan ambitieux.'},
+  {pos:false, r:'Les autorités {de} enquêteraient en secret sur {nom}.', y:'Confirmé : {pays} ouvre officiellement une enquête sur {nom}.', no:'Les autorités {de} démentent : il n\'y a aucune enquête sur {nom}.'},
+  {pos:false, r:'{nom} aurait un gros problème de qualité avec {prod}, selon un site spécialisé.', y:'{nom} confirme le problème avec {prod} et va rembourser des milliers de clients.', no:'{nom} dément : des tests indépendants montrent qu\'il n\'y a aucun problème avec {prod}.'}];
+function newsRumor(d){
+  const i = Math.floor(Math.random()*RUMEURS.length), R = RUMEURS[i], ctx = newCtx(d.sym), imp = (R.pos ? 1 : -1)*rand(.05,.09);
+  V.pend = {kind:'rumor', sym:d.sym, i, ctx, imp, delay:Math.round(rand(50,75))};
+  return {kind:'rumor', pos:R.pos, imp, title:`Rumeur sur ${d.name}`,
+    text:fillText(R.r, d.sym, R.pos, ctx) + ' Rien n\'est confirmé pour l\'instant.',
+    why:'Une rumeur n\'est pas une certitude. Acheter ou vendre sur une rumeur, c\'est un pari : la vérité arrive dans environ une minute.',
+    src:pickOne(['Selon des sources anonymes','Rumeur sur les réseaux sociaux','Selon un site spécialisé'])};
+}
+function rumorFollow(P){
+  const R = RUMEURS[P.i] || RUMEURS[0], d = def(P.sym), yes = Math.random() < .6;
+  return yes
+    ? {pos:R.pos, imp:(R.pos ? 1 : -1)*rand(.04,.08), title:`Suite de la rumeur sur ${d.name} : c'est vrai !`, text:fillText(R.y, P.sym, R.pos, P.ctx),
+       why:'Ceux qui ont réagi vite à la rumeur ont eu raison… cette fois.', src:pickOne([`Communiqué officiel de ${d.name}`, pickOne(SOURCES)])}
+    : {pos:!R.pos, imp:-P.imp*rand(1.1,1.5), title:`Suite de la rumeur sur ${d.name} : c'est faux !`, text:fillText(R.no, P.sym, !R.pos, P.ctx),
+       why:'L\'action revient en arrière. Ceux qui ont acheté ou vendu à cause de la rumeur perdent de l\'argent : méfiez-vous des rumeurs !', src:pickOne([`Communiqué officiel de ${d.name}`, pickOne(SOURCES)])};
+}
+// --- Calendrier économique : on annonce à l'avance qu'un chiffre important va sortir, puis le résultat tombe ---
+const ALL = () => DEFS.map(d => d.sym);
+function newsTeaser(){
+  const k = pickOne(['taux','inflation','emploi']), delay = Math.round(rand(45,65));
+  let o;
+  if (k === 'taux'){
+    o = {title:'Dans une minute : la décision sur les taux d\'intérêt', text:`Dans environ une minute, la banque centrale annonce son taux d'intérêt. Il est à ${nb(V.rate,2)} %. Les experts pensent qu'il ne va pas changer.`,
+      why:'Quand les taux baissent, emprunter coûte moins cher : les entreprises et les familles dépensent plus, et la bourse aime ça. Quand ils montent, c\'est le contraire.'};
+    V.pend = {kind:'taux', delay};
+  } else if (k === 'inflation'){
+    const e = Math.round(rand(22,34))/10;
+    o = {title:'Dans une minute : le chiffre de l\'inflation', text:`Dans environ une minute, on saura à quelle vitesse les prix augmentent dans les magasins. Les experts attendent ${nb(e,1)} % sur un an.`,
+      why:'Si les prix montent moins vite que prévu, la banque centrale pourra baisser ses taux : bonne nouvelle pour la bourse.'};
+    V.pend = {kind:'inflation', e, delay};
+  } else {
+    const e = Math.round(rand(14,24))*10000;
+    o = {title:'Dans une minute : le rapport sur l\'emploi', text:`Dans environ une minute, le gouvernement dit combien d'emplois ont été créés ce mois-ci. Les experts en attendent ${nb(e,0)}.`,
+      why:'Plus il y a de gens qui travaillent, plus ils dépensent dans les magasins, les restaurants et les loisirs.'};
+    V.pend = {kind:'emploi', e, delay};
+  }
+  return Object.assign(o, {kind:'teaser', sym:'MARCHÉ', syms:ALL(), pos:true, src:'Calendrier économique', imp:0});
+}
+function macroFollow(P){
+  const all = ALL();
+  if (P.kind === 'taux'){
+    const r = Math.random(), old = V.rate;
+    if (r < .4){ const c = pickOne([.25,.25,.5]); V.rate = Math.max(.25, old - c);
+      return {sym:'MARCHÉ', syms:all, pos:true, imp:rand(.03,.07), title:`Surprise : la banque centrale baisse son taux à ${nb(V.rate,2)} %`,
+        text:`Le taux passe de ${nb(old,2)} % à ${nb(V.rate,2)} %. Les experts ne s'y attendaient pas. Emprunter devient moins cher pour tout le monde.`,
+        why:'Une baisse de taux surprise est une très bonne nouvelle pour presque toutes les actions.', src:'Banque centrale'}; }
+    if (r < .7){ V.rate = old + .25;
+      return {sym:'MARCHÉ', syms:all, pos:false, imp:-rand(.03,.06), title:`Surprise : la banque centrale monte son taux à ${nb(V.rate,2)} %`,
+        text:`Le taux passe de ${nb(old,2)} % à ${nb(V.rate,2)} % pour combattre la hausse des prix. Emprunter coûte plus cher.`,
+        why:'Quand les taux montent, les entreprises investissent moins et les familles dépensent moins : la bourse recule.', src:'Banque centrale'}; }
+    return {sym:'MARCHÉ', syms:['AAPL','AMZN','TSLA'], pos:true, imp:rand(.01,.03), title:`La banque centrale garde son taux à ${nb(old,2)} %`,
+      text:'Aucune surprise : le taux ne change pas, comme prévu. La banque centrale dit qu\'elle pourrait le baisser plus tard.',
+      why:'Quand tout se passe comme prévu, la bourse bouge peu. Ici, l\'espoir d\'une baisse plus tard aide un peu les actions tech.', src:'Banque centrale'};
+  }
+  if (P.kind === 'inflation'){
+    const a = Math.round((P.e + pickOne([-.4,-.3,-.2,.2,.3,.5]))*10)/10, low = a < P.e;
+    return low
+      ? {sym:'MARCHÉ', syms:all, pos:true, imp:rand(.03,.06), title:`Inflation : ${nb(a,1)} %, moins que prévu`, text:`Les prix ont augmenté de ${nb(a,1)} % sur un an. Les experts attendaient ${nb(P.e,1)} %.`,
+         why:'Les prix montent moins vite : la banque centrale pourrait baisser ses taux. Les investisseurs achètent.', src:'Bureau des statistiques'}
+      : {sym:'MARCHÉ', syms:all, pos:false, imp:-rand(.03,.06), title:`Inflation : ${nb(a,1)} %, plus que prévu`, text:`Les prix ont augmenté de ${nb(a,1)} % sur un an. Les experts attendaient ${nb(P.e,1)} %.`,
+         why:'Les prix montent trop vite : la banque centrale pourrait monter ses taux. Les investisseurs vendent.', src:'Bureau des statistiques'};
+  }
+  const a = Math.round(P.e*rand(.5,1.6)/1000)*1000, good = a >= P.e, cons = ['MCD','NKE','AMZN','DIS'];
+  return good
+    ? {sym:'MARCHÉ', syms:cons, pos:true, imp:rand(.04,.07), title:`Emploi : ${nb(a,0)} emplois créés, plus que prévu`, text:`L'économie a créé ${nb(a,0)} emplois ce mois-ci. Les experts en attendaient ${nb(P.e,0)}.`,
+       why:'Plus de gens au travail, c\'est plus d\'argent dépensé dans les restaurants, les magasins et les loisirs.', src:'Bureau des statistiques'}
+    : {sym:'MARCHÉ', syms:cons, pos:false, imp:-rand(.04,.07), title:`Emploi : seulement ${nb(a,0)} emplois créés`, text:`L'économie a créé ${nb(a,0)} emplois ce mois-ci, alors que les experts en attendaient ${nb(P.e,0)}.`,
+       why:'Moins d\'emplois, c\'est moins d\'argent dépensé : les entreprises qui vendent aux familles en souffrent.', src:'Bureau des statistiques'};
 }
 
 /* ---------- outils ---------- */
@@ -556,8 +769,33 @@ const lsGet = k => { try { return localStorage.getItem(k); } catch(e){ return nu
 const lsSet = (k,v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k,v); } catch(e){} };
 const SITE = location.origin + location.pathname;
 // Relais internet publics (aucun compte). L'écran du prof parle sur tous ; chaque élève en utilise un qui marche.
-const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+// Le dernier (shiftr.io) passe par le port 443, comme un site normal : il marche même quand le wifi de l'école bloque les autres.
+const BROKERS = [
+  {url:'wss://broker.emqx.io:8084/mqtt'}, {url:'wss://broker.hivemq.com:8884/mqtt'},
+  {url:'wss://test.mosquitto.org:8081/mqtt'}, {url:'wss://public.cloud.shiftr.io', username:'public', password:'public'}];
+const brokerOpts = (b, extra) => Object.assign({clean:true, keepalive:30}, b.username ? {username:b.username, password:b.password} : {}, extra);
 const TOPIC_ROOT = 'bourse-de-la-classe-bdlc-v2/';
+// Mémoire partagée par TOUTES les parties du monde : les annonces déjà utilisées n'y reviennent pas.
+const MEM_TOPIC = TOPIC_ROOT + 'memoire-annonces';
+const hashTxt = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+const MEM_MAX = {h:900, op:12, arc:12};
+let globalMem = {h:[], op:[], arc:[]};
+try { const m = JSON.parse(localStorage.getItem('bdlc-mem') || 'null'); if (m) memMerge(m); } catch(e){}
+function memMerge(m){
+  if (!m || typeof m !== 'object') return;
+  for (const k in MEM_MAX){
+    if (!Array.isArray(m[k])) continue;
+    const add = m[k].filter(x => typeof x === 'string' && x.length < 40);
+    globalMem[k] = [...new Set(globalMem[k].concat(add))].slice(-MEM_MAX[k]);
+  }
+}
+const memHas = (k, v) => globalMem[k].includes(k === 'h' ? hashTxt(v) : v);
+function memAdd(k, v){
+  globalMem[k] = globalMem[k].filter(x => x !== (k === 'h' ? hashTxt(v) : v)).concat([k === 'h' ? hashTxt(v) : v]).slice(-MEM_MAX[k]);
+  try { localStorage.setItem('bdlc-mem', JSON.stringify(globalMem)); } catch(e){}
+  memDirty = true;
+}
+let memDirty = false;
 const topicBase = code => TOPIC_ROOT + code;
 const rid = () => Math.random().toString(36).slice(2,10);
 const ssGet = k => { try { return sessionStorage.getItem(k); } catch(e){ return null; } };
@@ -566,21 +804,28 @@ const ssSet = (k,v) => { try { v == null ? sessionStorage.removeItem(k) : sessio
 /* ---------- état ---------- */
 let V = blankView();
 let teams = [];      // prof : équipes complètes (avec code) ; joueurs : version publique
-function blankView(){
+// Chaque nouvelle partie commence différemment : prix de départ un peu différents, taux d'intérêt, humeur du marché.
+function blankView(cfg){
+  let last = null; try { last = JSON.parse(localStorage.getItem('bdlc-cfg') || 'null'); } catch(e){}
   return {status:'attente', t:0, nextNews:70, speed:1, news:[], manche:1, roundStart:0, results:[],
-    stocks: DEFS.map(d => ({sym:d.sym, price:d.price, open:d.price, hist:[d.price]}))};
+    cfg:cleanCfg(cfg || last), rate:Math.round(rand(10,18))/4, mood:rand(.9,1.15), pend:null, arc:null, finale:false,
+    stocks: DEFS.map(d => { const p = +(d.price*rand(.88,1.12)).toFixed(2); return {sym:d.sym, price:p, open:p, hist:[p]}; })};
 }
 function serialize(nh){
   const prices = {};
   for (const s of V.stocks) prices[s.sym] = {p:+s.price.toFixed(2), o:s.open, h:s.hist.slice(-nh)};
-  return {status:V.status, t:V.t, nextNews:V.nextNews, speed:V.speed, news:V.news.slice(0,30), prices, manche:V.manche, roundStart:V.roundStart, results:V.results};
+  return {status:V.status, t:V.t, nextNews:V.nextNews, speed:V.speed, news:V.news.slice(0,30), prices, manche:V.manche, roundStart:V.roundStart, results:V.results,
+    cfg:V.cfg, rate:V.rate, mood:V.mood, pend:V.pend, arc:V.arc, finale:V.finale, mission:V.mission || null};
 }
 function viewFrom(d){
-  const v = blankView();
+  const v = blankView(d && d.cfg);
   if (!d) return v;
   v.status = d.status || 'attente'; v.t = d.t || 0; v.nextNews = d.nextNews ?? 150; v.speed = d.speed || 1;
   v.manche = d.manche || 1; v.roundStart = d.roundStart || 0; v.results = Array.isArray(d.results) ? d.results : [];
   v.news = Array.isArray(d.news) ? d.news : [];
+  if (typeof d.rate === 'number') v.rate = d.rate;
+  if (typeof d.mood === 'number') v.mood = d.mood;
+  v.pend = d.pend || null; v.arc = d.arc || null; v.finale = !!d.finale; v.mission = d.mission || null;
   v.stocks = DEFS.map(df => {
     const p = d.prices && d.prices[df.sym];
     return p ? {sym:df.sym, price:p.p, open:p.o, hist:(p.h && p.h.length ? p.h.slice() : [p.p])} : {sym:df.sym, price:df.price, open:df.price, hist:[df.price]};
@@ -590,11 +835,26 @@ function viewFrom(d){
 const priceOf = sym => (V.stocks.find(s => s.sym === sym) || {price:0}).price;
 const teamValue = tm => (tm.cash||0) + Object.entries(tm.hold||{}).reduce((a,[k,q]) => a + (q||0)*priceOf(k), 0);
 const teamWho = t => `${t.size||1} joueur${(t.size||1)>1?'s':''}`;
-const roundLeft = () => Math.max(0, ROUND - (V.t - V.roundStart));
+const roundLeft = () => Math.max(0, ROUND() - (V.t - V.roundStart));
 const STATUS_TXT = {attente:'Inscriptions', en_cours:'Marché ouvert', pause:'Pause', fin_manche:'Fin de manche', fini:'Partie terminée'};
 const newsSyms = n => n.syms || [n.sym];
-const newsTag = n => n.sym === 'MARCHÉ' ? (n.pos ? 'Plusieurs actions vont monter' : 'Plusieurs actions vont baisser') : `${def(n.sym).name} (${n.sym}) va ${n.pos ? 'monter' : 'baisser'}`;
-const newsSub = n => n.sym === 'MARCHÉ' ? 'Actions touchées : ' + newsSyms(n).map(s => def(s).name).join(', ') : `${def(n.sym).name} · ${def(n.sym).sector}`;
+// L'étiquette dit au prof quel effet l'annonce va avoir (les élèves ne la voient pas)
+const newsTag = n => {
+  const nm = n.sym === 'MARCHÉ' || !def(n.sym) ? '' : def(n.sym).name, dir = n.pos ? 'monter' : 'baisser';
+  if (n.kind === 'teaser') return 'À surveiller';
+  if (n.kind === 'open') return 'Ouverture du marché';
+  if (n.kind === 'rumor') return `Rumeur · ${nm} pourrait ${dir}`;
+  if (n.kind === 'arc') return `Feuilleton ${n.ep}/3 · ${nm} va ${dir}`;
+  if (n.kind === 'finale') return `Coup de théâtre · ${nm} va ${dir}`;
+  if (n.sym === 'MARCHÉ') return n.pos ? 'Plusieurs actions vont monter' : 'Plusieurs actions vont baisser';
+  return `${nm} (${n.sym}) va ${dir}`;
+};
+const newsSub = n => [n.src, n.clk,
+  n.kind === 'teaser' ? '' : n.sym === 'MARCHÉ' ? 'Actions touchées : ' + newsSyms(n).map(s => def(s).name).join(', ') : `${def(n.sym).name} · ${def(n.sym).sector}`
+].filter(Boolean).join(' · ');
+const newsHtml = n => (n.title ? `${esc(n.title)}<span class="body">${esc(n.text)}</span>` : esc(n.text))
+  + (n.why ? `<span class="why"><b>Pourquoi ?</b> ${esc(n.why)}</span>` : '') + `<small>${esc(newsSub(n))}</small>`;
+const medalHtml = (k, off) => MEDALS[k] ? `<span class="medal${off ? ' off' : ''}" title="${esc(MEDALS[k][1])}">${esc(MEDALS[k][0])}</span>` : '';
 const newsKey = n => n ? n.t + n.sym : null;
 const indexVal = () => V.stocks.reduce((a,s) => a + s.price/s.open, 0) / V.stocks.length * 1000;
 
@@ -652,81 +912,291 @@ function drawBig(s){
    ===================================================================== */
 let hostClients = [], GAME = null, netErr = '';
 const seen = {};      // appareils vus récemment (ping)
-const doneReq = new Set();
-let engineTimer = null, lastNewsSym = null, selected = 'AAPL', lastNewsKey = null, resetArmed = false, wipeArmed = false;
+const doneReq = new Map();   // demandes déjà traitées → réponse gardée : si une réponse se perd, on la renvoie
+let lastNewsSym = null, selected = 'AAPL', lastNewsKey = null, resetArmed = false, wipeArmed = false;
 const boosts = {};
+const blankStats = () => ({n:0, buy:{}, sell:{}, big:0, hunt:0, syms:[], pos:{}});
 
 function hostSave(){ try { localStorage.setItem('bdlc-host', JSON.stringify({code:GAME, v:serialize(MAXH), teams})); } catch(e){} }
 function hostLoad(){
   try { const o = JSON.parse(localStorage.getItem('bdlc-host') || 'null'); if (o && o.code){ GAME = o.code; V = viewFrom(o.v); teams = Array.isArray(o.teams) ? o.teams : []; if (V.status === 'en_cours') V.status = 'pause'; } } catch(e){}
+  for (const t of teams){ t.st = Object.assign(blankStats(), t.st || {}); }
   if (!GAME) GAME = String(10000 + Math.floor(Math.random()*90000));
 }
+
+/* ----- moteur : une minuterie dans un « worker », qui continue même si l'onglet du prof est caché ----- */
+let lastBeat = 0, beatAcc = 0, lastSave = 0, lastBc = 0;
+function beat(){
+  const now = performance.now(), step = 1000/(V.speed||1);
+  beatAcc += lastBeat ? Math.min(now - lastBeat, 5000) : 0; lastBeat = now;
+  let n = 0;
+  while (beatAcc >= step && n < 10){ beatAcc -= step; n++; tick(); }
+  if (beatAcc >= step) beatAcc = 0;
+  if (now - lastBc > 1500){ lastBc = now; broadcast(); if (V.status !== 'en_cours') renderHost(); }
+  if (now - lastSave > 3000){ lastSave = now; hostSave(); memPublish(); }
+}
+function startEngine(){
+  lastBeat = 0; beatAcc = 0;
+  if (startEngine.on) return;
+  startEngine.on = true;
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},200)'], {type:'text/javascript'})));
+    w.onmessage = beat; return;
+  } catch(e){}
+  setInterval(beat, 200);
+}
+// L'écran du prof ne doit pas se mettre en veille pendant la partie
+let wakeLock = null;
+async function keepAwake(){
+  try { if (V.status === 'en_cours' && !wakeLock && navigator.wakeLock && document.visibilityState === 'visible'){ wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch(e){}
+}
+
+// avancement de toute la partie (0 au début, 1 à la fin) et intensité : plus la partie avance, plus le marché s'agite
+const progress = () => Math.min(1, ((V.manche-1)*ROUND() + (V.t - V.roundStart)) / (MANCHES()*ROUND()));
+const intensity = () => MANCHES() <= 1 ? .9 + .4*progress() : .85 + .5*(V.manche-1)/(MANCHES()-1);
+const ARC_AT = [.12, .5, .84];
+const arcDue = () => V.arc && V.arc.step < 3 && progress() >= ARC_AT[V.arc.step] && roundLeft() > 40;
+const lastNewsT = () => V.news[0] ? V.news[0].t : -999;
 
 function tick(){
   if (V.status !== 'en_cours') return;
   V.t++;
+  const I = intensity();
   for (const s of V.stocks){
     const d = def(s.sym), b = boosts[s.sym];
-    let r = gauss()*d.vol + (d.price - s.price)/d.price*0.0004;
+    let r = gauss()*d.vol*V.mood*(.8 + .2*I) + (s.open - s.price)/s.open*0.0004;
     if (b && b.n > 0){ r += b.per; b.n--; }
     s.price = Math.max(1, s.price*(1+r));
     s.hist.push(+s.price.toFixed(2));
     if (s.hist.length > MAXH) s.hist.shift();
   }
   V.nextNews--;
-  if (V.nextNews <= 0) makeNews();
-  if (roundLeft() <= 0) endRound();
+  const left = roundLeft();
+  if (V.manche === MANCHES() && !V.finale && left <= 95 && left > 30 && !V.pend) makeNews('finale');
+  else if (arcDue() && !V.pend && V.t - lastNewsT() > 20) makeNews('arc');
+  else if (V.nextNews <= 0){ if (left > 30 || V.pend) makeNews(); else V.nextNews = 999; }
+  if (left <= 0) endRound();
   renderHost();
 }
-function startEngine(){ clearInterval(engineTimer); engineTimer = setInterval(tick, 1000/(V.speed||1)); }
 function endRound(){
   const top = teams.map(tm => ({name:tm.name, who:teamWho(tm), v:Math.round(teamValue(tm))})).sort((a,b) => b.v-a.v).slice(0,3);
   V.results = V.results.filter(r => r.manche !== V.manche).concat([{manche:V.manche, top}]);
-  V.status = V.manche >= MANCHES ? 'fini' : 'fin_manche';
+  for (const t of teams) missionCheck(t, true);
+  V.status = V.manche >= MANCHES() ? 'fini' : 'fin_manche';
+  V.pend = null;
+  if (V.status === 'fini') computeRecaps();
   hostSave(); broadcast();
 }
+
+/* ----- bilan et médailles de fin de partie ----- */
+const MEDALS = {
+  div:['Le plus diversifié','Vous avez acheté le plus d\'entreprises différentes. Ne pas mettre tous ses œufs dans le même panier, c\'est la base !'],
+  bold:['Le plus audacieux','Vous avez passé le plus gros ordre de la partie.'],
+  act:['Le plus actif','Vous avez fait le plus d\'achats et de ventes.'],
+  hunt:['Chasseur de nouvelles','Vous avez le plus souvent réagi à une annonce dans les 30 secondes, dans le bon sens.'],
+  coup:['Le meilleur coup','Vous avez fait le plus gros profit sur une seule entreprise.'],
+  calm:['Le plus prudent','Votre pire résultat sur une entreprise a été le moins mauvais de la classe.'],
+  patient:['Le plus patient','Peu d\'ordres, mais un beau profit : la patience paie.'],
+  green:['Dans le vert','Vous finissez la partie avec plus d\'argent qu\'au départ.'],
+  learn:['Leçon apprise','La bourse peut baisser : c\'est en essayant qu\'on apprend. Prenez votre revanche à la prochaine partie !']};
+function teamPerf(t){
+  const st = t.st || blankStats(), per = {};
+  for (const s of new Set(Object.keys(st.buy).concat(Object.keys(st.sell), Object.keys(t.hold||{}))))
+    per[s] = (st.sell[s]||0) + ((t.hold||{})[s]||0)*priceOf(s) - (st.buy[s]||0);
+  return per;
+}
+function pickDefi(r){
+  if (r.n === 0) return 'Lancez-vous ! Achetez au moins une action dès la première annonce.';
+  if (r.div < 3) return 'Essayez d\'avoir au moins 4 entreprises différentes. Ça vous protège si une action chute.';
+  if (r.hunt === 0) return 'Écoutez bien les annonces et réagissez dans les 30 secondes.';
+  if (r.worst && r.worst[1] < 0) return `Quand une nouvelle est mauvaise, vendez plus vite (vous avez perdu sur ${def(r.worst[0]).name}).`;
+  if (r.n > 25) return `Moins d'ordres, mais mieux choisis. Battez votre résultat de ${pct(r.g)} !`;
+  return `Battez votre résultat de ${pct(r.g)} !`;
+}
+function computeRecaps(){
+  const rows = teams.map(t => {
+    const per = Object.entries(teamPerf(t)).sort((a,b) => b[1]-a[1]), st = t.st || blankStats(), v = teamValue(t);
+    return {t, v, g:(v/CASH()-1)*100, n:st.n, div:(st.syms||[]).length, big:st.big||0, hunt:st.hunt||0, best:per[0]||null, worst:per.length ? per[per.length-1] : null, m:[]};
+  });
+  const award = (key, score, ok) => {
+    const c = rows.filter(ok); if (!c.length) return;
+    const top = Math.max(...c.map(score)); c.filter(r => score(r) === top).forEach(r => r.m.push(key));
+  };
+  award('div', r => r.div, r => r.div >= 3);
+  award('bold', r => r.big, r => r.big > 0);
+  award('act', r => r.n, r => r.n >= 3);
+  award('hunt', r => r.hunt, r => r.hunt >= 1);
+  award('coup', r => r.best[1], r => r.best && r.best[1] > 0);
+  award('calm', r => r.worst[1], r => r.n >= 3 && r.worst);
+  award('patient', r => r.g, r => r.n >= 1 && r.n <= 4 && r.g > 0);
+  rows.forEach(r => { if (!r.m.length) r.m.push(r.g > 0 ? 'green' : 'learn'); });
+  const bs = V.stocks.map(s => ({sym:s.sym, ch:(s.price/s.open-1)*100})).sort((a,b) => b.ch-a.ch)[0];
+  for (const r of rows){
+    r.t.recap = {v:Math.round(r.v), g:+r.g.toFixed(2), n:r.n, div:r.div,
+      best: r.best && r.best[1] > 0 ? [r.best[0], Math.round(r.best[1])] : null,
+      worst: r.worst && r.worst[1] < 0 ? [r.worst[0], Math.round(r.worst[1])] : null,
+      medals:r.m, top:[bs.sym, +bs.ch.toFixed(1)], defi:pickDefi(r), game:GAME};
+  }
+}
+
+/* ----- annonces ----- */
 // Les annonces déjà utilisées sont gardées d'une partie à l'autre : pas les mêmes à chaque nouvelle partie.
 const recentPays = [];
-let usedTexts = []; try { usedTexts = JSON.parse(localStorage.getItem('bdlc-news-used') || '[]'); } catch(e){}
 function pickPays(){
   const pool = PAYS.filter(p => !recentPays.includes(p[0]));
   const p = pool[Math.floor(Math.random()*pool.length)];
   recentPays.push(p[0]); if (recentPays.length > 15) recentPays.shift();
   return p;
 }
-function pickText(list){
-  const pool = list.filter(t => !usedTexts.includes(t)), src = pool.length ? pool : list;
-  const t = src[Math.floor(Math.random()*src.length)];
-  usedTexts = usedTexts.filter(x => x !== t).concat([t]).slice(-150);
-  try { localStorage.setItem('bdlc-news-used', JSON.stringify(usedTexts)); } catch(e){}
-  return t;
-}
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-function fillPays(t){
-  const a = pickPays(), b = pickPays();
+function fillPays(t, a, b){
+  a = a || pickPays(); b = b || pickPays();
   return t.replace(/\{en\}/g, a[1]).replace(/\{de\}/g, a[2]).replace(/\{Pays\}/g, cap(a[0])).replace(/\{pays\}/g, a[0]).replace(/\{pays2\}/g, b[0]);
 }
 // le prix bouge petit à petit pendant 40 secondes : les équipes ont le temps de réagir
 const boost = (sym, impact) => { boosts[sym] = {n:40, per:Math.pow(1+impact, 1/40) - 1}; };
-function makeNews(){
-  let item;
-  if (Math.random() < 0.22){
-    const fresh = MARKET_NEWS.filter(x => !usedTpl.includes(x.text)), m = pickOne(fresh.length ? fresh : MARKET_NEWS);
-    const syms = m.syms === 'ALL' ? DEFS.map(d => d.sym) : m.syms;
-    for (const s of syms) boost(s, m.pos ? rand(.04,.10) : -rand(.04,.08));
-    item = {t:V.t, sym:'MARCHÉ', syms, text:uniqueNews([m.text], null, m.pos), pos:m.pos};
-    lastNewsSym = null;
+// « de Amazon » → « d'Amazon », « que Apple » → « qu'Apple »
+const elide = t => t.replace(/\b([Dd])e ([AEIOUÉaeiouéy])/g, "$1'$2").replace(/\b([Qq])ue ([AEIOUÉ])/g, "$1u'$2");
+function weighted(list){ const tot = list.reduce((a,x) => a + x[1], 0); let r = Math.random()*tot; for (const [k,w] of list){ if ((r -= w) < 0) return k; } return list[0][0]; }
+function nextGap(){ const base = Math.max(45, ROUND()/7) / intensity(); return Math.round(rand(base*.8, base*1.2)); }
+
+// --- Début de partie : une ambiance différente à chaque fois ---
+const OPENINGS = [
+  {t:'Les bourses d\'Asie ont fini la nuit en forte hausse. Les investisseurs d\'ici arrivent de bonne humeur.', imps:{ALL:.03}},
+  {t:'Nuit agitée : les bourses d\'Asie et d\'Europe ont reculé. Prudence à l\'ouverture.', imps:{ALL:-.03}},
+  {t:'Le prix du pétrole a bondi de {n:6-12} % pendant la nuit à cause de tensions {en}. Bon pour les voitures électriques, mauvais pour les avions.', imps:{TSLA:.06, BA:-.05}},
+  {t:'Une vague de froid historique frappe {pays}. Les gens restent à la maison : ils commandent en ligne et jouent aux jeux vidéo.', pays:['le Canada','la Norvège','la Finlande','la Suède','le Québec','le Danemark','la Pologne'], imps:{AMZN:.05, NTDOY:.05, DIS:-.03}},
+  {t:'Le plus grand salon du jeu vidéo du monde commence cette semaine {en}.', imps:{NTDOY:.06, AAPL:.02}},
+  {t:'Les vacances commencent : les aéroports et les parcs d\'attractions sont pleins à craquer.', imps:{BA:.05, DIS:.05, MCD:.03}},
+  {t:'Une panne internet géante a touché {pays} pendant la nuit. Les entreprises du numérique sont inquiètes.', imps:{AMZN:-.05, AAPL:-.03}},
+  {t:'La rentrée scolaire approche : les familles font leurs achats de vêtements et d\'ordinateurs.', imps:{NKE:.05, AAPL:.04, AMZN:.03}},
+  {t:'Record de chaleur {en} : les gens cherchent la fraîcheur… et les McFlurry se vendent comme jamais.', pays:['l\'Inde','l\'Égypte','l\'Espagne','l\'Australie','le Mexique','le Maroc','la Grèce','le Portugal','l\'Italie'], imps:{MCD:.05}},
+  {t:'Ce matin, les investisseurs du monde entier n\'ont qu\'un mot en tête : intelligence artificielle.', imps:{AAPL:.04, AMZN:.05, TSLA:.04}},
+  {t:'Un grand tournoi international de soccer commence {en}. Maillots, chaussures et restaurants vont en profiter.', imps:{NKE:.06, MCD:.03}},
+  {t:'Les ports {de} sont bloqués par une grève depuis hier soir. Les produits fabriqués à l\'étranger risquent d\'arriver en retard.', imps:{NKE:-.04, AAPL:-.04, AMZN:-.03}},
+  {t:'Calme plat avant la tempête ? Les experts s\'attendent à une semaine très agitée en bourse.', imps:{}},
+  {t:'Le Black Friday arrive dans une semaine : les magasins se préparent à une ruée de clients.', imps:{AMZN:.05, NKE:.04}},
+  {t:'Un festival de cinéma s\'ouvre {en} avec un film d\'animation très attendu.', imps:{DIS:.06}},
+  {t:'Le prix du bœuf et des pommes de terre baisse partout dans le monde.', imps:{MCD:.05}},
+  {t:'Grosse tempête de neige {en} : des centaines de vols sont annulés et des parcs ferment.', pays:['le Canada','la Norvège','la Finlande','la Suède','le Québec','le Danemark','la Pologne','le Japon','l\'Allemagne'], imps:{BA:-.04, DIS:-.04}},
+  {t:'{Pays} vote une loi pour les voitures propres : les voitures à essence seront interdites dans 10 ans.', imps:{TSLA:.07}},
+  {t:'Grande semaine de résultats : plusieurs entreprises vont publier leurs chiffres. Les investisseurs retiennent leur souffle.', imps:{}},
+  {t:'Les familles {de} ont reçu un gros remboursement d\'impôts ce mois-ci. Elles ont envie de dépenser.', imps:{MCD:.03, NKE:.03, AMZN:.03, DIS:.03}},
+  {t:'Une éruption volcanique {en} envoie des cendres dans le ciel : des vols sont annulés sur tout un continent.', pays:['l\'Indonésie','l\'Italie','les Philippines','le Chili','le Japon','le Mexique'], imps:{BA:-.06}},
+  {t:'Les jeunes passent plus de temps que jamais sur leur téléphone, selon une grande étude publiée ce matin.', imps:{AAPL:.04, NTDOY:.03}}];
+function newsOpening(){
+  const ids = OPENINGS.map((o,i) => String(i)), fresh = ids.filter(i => !memHas('op', i)), i = pickOne(fresh.length ? fresh : ids);
+  memAdd('op', i);
+  const O = OPENINGS[+i], ctx = newCtx(null), imps = {};
+  // certains pays seulement (une vague de froid au Canada, pas au Sénégal !)
+  if (O.pays){ const ok = PAYS.filter(p => O.pays.includes(p[0])); if (ok.length) ctx.a = pickOne(ok); }
+  for (const [k,v] of Object.entries(O.imps)) for (const s of (k === 'ALL' ? ALL() : [k])) imps[s] = v;
+  const syms = Object.keys(imps), sum = Object.values(imps).reduce((a,b) => a+b, 0);
+  const hero = V.arc ? ` Cette semaine, tous les regards seront tournés vers ${def(V.arc.sym).name}.` : '';
+  return {kind:'open', sym:'MARCHÉ', syms:syms.length ? syms : ALL(), pos:sum >= 0, imps, title:'Ouverture des marchés',
+    text:fillText(O.t, null, true, ctx) + hero,
+    why:'Au début, l\'humeur du marché donne une première idée… mais tout peut changer très vite. Restez attentifs !', src:pickOne(SOURCES)};
+}
+// --- Le feuilleton : une histoire en 3 épisodes sur une entreprise, de plus en plus forte ---
+const ARCS = [
+  {id:'lancement', s:[
+    {pos:true, t:'{nom} prépare une grande annonce', x:'{nom} invite les journalistes du monde entier à un événement secret plus tard cette semaine. Tout le monde se demande ce que ce sera.', w:'Quand une grosse annonce se prépare, des investisseurs achètent avant, en espérant une bonne surprise.'},
+    {ok:{pos:true, t:'{nom} dévoile la nouvelle version de {prod}', x:'Les critiques sont emballées : « une révolution », écrit un site spécialisé. Les précommandes commencent {en}.', w:'Un produit qui plaît, c\'est la promesse de grosses ventes.'},
+     no:{pos:false, t:'Déception à la grande annonce de {nom}', x:'La nouvelle version de {prod} ressemble beaucoup à l\'ancienne. Les fans sont déçus sur les réseaux sociaux.', w:'Quand une annonce déçoit après beaucoup d\'attente, l\'action chute : les investisseurs avaient trop espéré.'}},
+    {ok:{pos:true, t:'Ventes record pour {nom}', x:'Premier bilan : {n:5-30} millions de clients ont déjà acheté la nouvelle version de {prod}. C\'est un record pour {nom}.', w:'Les bonnes critiques se transforment en vraies ventes : les profits vont suivre.'},
+     no:{pos:false, t:'Les ventes de {nom} ne décollent pas', x:'Premier bilan : les ventes de la nouvelle version de {prod} sont {n:30-60} % plus faibles que prévu. Les magasins baissent déjà les prix.', w:'Un produit qui se vend mal, c\'est moins de profits pour l\'entreprise.'}}]},
+  {id:'proces', s:[
+    {pos:false, t:'{nom} poursuivie en justice {en}', x:'{Pays} accuse {nom} de ne pas avoir respecté les règles de la concurrence. L\'amende pourrait atteindre {n:5-20} milliards de dollars.', w:'Un procès crée de l\'incertitude : personne ne sait combien l\'entreprise devra payer.'},
+    {ok:{pos:true, t:'Procès de {nom} : un bon point pour la défense', x:'Un témoin important affirme que {nom} a toujours respecté les règles.', w:'Les chances de gagner le procès augmentent : les investisseurs reprennent confiance.'},
+     no:{pos:false, t:'Procès de {nom} : des documents gênants', x:'Des courriels internes montrent que des dirigeants de {nom} connaissaient le problème depuis longtemps.', w:'Les chances de perdre le procès augmentent : l\'action baisse.'}},
+    {ok:{pos:true, t:'Verdict : {nom} gagne son procès !', x:'Le tribunal {de} donne raison à {nom}. Aucune amende ne sera payée.', w:'L\'incertitude disparaît : l\'action remonte souvent fort après un verdict favorable.'},
+     no:{pos:false, t:'Verdict : {nom} perd son procès', x:'Le tribunal {de} condamne {nom} à payer {n:3-15} milliards de dollars d\'amende.', w:'Une grosse amende, c\'est de l\'argent en moins pour l\'entreprise et pour ceux qui ont ses actions.'}}]},
+  {id:'rachat', s:[
+    {pos:false, t:'{nom} veut racheter une entreprise {de}', x:'{nom} propose {n:5-30} milliards de dollars pour racheter une entreprise {de}. C\'est le plus gros achat de son histoire.', w:'Souvent, l\'action de l\'acheteur baisse un peu : les investisseurs se demandent s\'il paie trop cher.'},
+    {ok:{pos:true, t:'Les autorités disent oui au rachat de {nom}', x:'{Pays} autorise {nom} à racheter l\'entreprise. Les deux équipes commencent à travailler ensemble.', w:'Le projet avance : les investisseurs voient enfin les avantages.'},
+     no:{pos:false, t:'Rachat de {nom} : les autorités disent non… pour l\'instant', x:'{Pays} demande de gros changements avant d\'autoriser le rachat. Le projet est retardé de plusieurs mois.', w:'Les retards coûtent cher et rendent le projet incertain.'}},
+    {ok:{pos:true, t:'Le grand rachat de {nom} est un succès', x:'Grâce au rachat, {nom} économise {n:1-5} milliards de dollars par an et vend ses produits dans {n:20-60} nouveaux pays.', w:'Un rachat réussi fait grossir les profits : l\'action monte.'},
+     no:{pos:false, t:'Le rachat tourne mal pour {nom}', x:'Les deux entreprises n\'arrivent pas à travailler ensemble. Des clients partent et {nom} doit faire de grosses dépenses imprévues.', w:'Un rachat raté coûte très cher : les profits baissent.'}}]},
+  {id:'usine', only:['AAPL','TSLA','BA','NKE','NTDOY'], s:[
+    {pos:false, t:'Incendie dans une usine de {nom} {en}', x:'Un incendie a détruit une partie d\'une grande usine de {nom}. Personne n\'est blessé, mais la production de {prod} est arrêtée.', w:'Une usine arrêtée, c\'est moins de produits à vendre pendant un moment.'},
+    {ok:{pos:true, t:'L\'usine de {nom} redémarre plus vite que prévu', x:'Les équipes ont travaillé jour et nuit : la production de {prod} reprend déjà.', w:'Le problème coûtera moins cher que prévu : bonne nouvelle pour l\'action.'},
+     no:{pos:false, t:'Usine de {nom} : les réparations prendront des mois', x:'Les dégâts sont plus graves que prévu. La production de {prod} restera arrêtée jusqu\'à l\'an prochain.', w:'Des mois sans production, ce sont des ventes perdues.'}},
+    {ok:{pos:true, t:'La nouvelle usine de {nom} bat des records', x:'L\'usine reconstruite est plus moderne : elle fabrique {n:20-50} % plus de produits qu\'avant.', w:'Fabriquer plus pour moins cher, c\'est plus de profits.'},
+     no:{pos:false, t:'Pénurie : les magasins manquent de {prod}', x:'Les clients ne trouvent plus {prod} {en}. Beaucoup achètent chez un concurrent.', w:'Des clients perdus, c\'est des ventes perdues… parfois pour longtemps.'}}]},
+  {id:'patronne', s:[
+    {pos:true, t:'{nom} a une nouvelle patronne', x:'{nom} nomme une nouvelle patronne. Elle a déjà redressé une grande entreprise {de}.', w:'Un nouveau dirigeant réputé peut redonner confiance aux investisseurs.'},
+    {ok:{pos:true, t:'La nouvelle patronne de {nom} présente un plan audacieux', x:'Elle veut vendre {prod} dans {n:20-50} nouveaux pays et réduire les dépenses inutiles.', w:'Un plan clair et ambitieux plaît aux investisseurs.'},
+     no:{pos:false, t:'Premier gros changement chez {nom}… très critiqué', x:'La nouvelle patronne augmente le prix de {prod} de {n:15-30} %. Les clients sont fâchés sur les réseaux sociaux.', w:'Des clients mécontents peuvent aller voir ailleurs : les investisseurs s\'inquiètent.'}},
+    {ok:{pos:true, t:'Le plan de la patronne de {nom} fonctionne', x:'Les profits de {nom} sont en hausse de {n:15-40} % depuis son arrivée.', w:'Les résultats prouvent que le plan marche : l\'action grimpe.'},
+     no:{pos:false, t:'Le plan de {nom} échoue', x:'Les ventes de {nom} reculent pour la première fois depuis des années. Certains demandent déjà le départ de la patronne.', w:'Quand un plan échoue, les investisseurs perdent confiance.'}}]}];
+function pickArc(){
+  const opts = [];
+  ARCS.forEach((a, ai) => DEFS.forEach(d => { if (!a.only || a.only.includes(d.sym)) opts.push([ai, d.sym]); }));
+  const fresh = opts.filter(([ai, s]) => !memHas('arc', ARCS[ai].id + ':' + s)), [ai, sym] = pickOne(fresh.length ? fresh : opts);
+  memAdd('arc', ARCS[ai].id + ':' + sym);
+  V.arc = {i:ai, sym, step:0, ok:null, ctx:newCtx(sym)};
+}
+function arcStep(){
+  const A = V.arc, R = ARCS[A.i] || ARCS[0], k = A.step;
+  let S;
+  if (k === 0) S = R.s[0];
+  else if (k === 1){ A.ok = Math.random() < .55; S = A.ok ? R.s[1].ok : R.s[1].no; }
+  else S = (Math.random() < .8 ? A.ok : !A.ok) ? R.s[2].ok : R.s[2].no;   // 1 fois sur 5 : retournement de situation !
+  A.step++;
+  const mag = [rand(.05,.08), rand(.07,.12), rand(.11,.2)][k];
+  return {kind:'arc', ep:k+1, sym:A.sym, syms:[A.sym], pos:S.pos, imp:(S.pos ? 1 : -1)*mag,
+    title:fillText(S.t, A.sym, S.pos, A.ctx), text:fillText(S.x, A.sym, S.pos, A.ctx), why:S.w, src:pickOne(SOURCES)};
+}
+// --- Coup de théâtre : la grosse nouvelle de la fin de partie ---
+const FINALES = [
+  {pos:true, t:'{nom} entre dans le plus grand indice boursier du monde', x:'Des centaines de fonds de placement qui copient cet indice sont obligés d\'acheter des actions de {nom} avant la fermeture.', w:'Quand une action entre dans un grand indice, des milliards de dollars doivent l\'acheter en même temps.'},
+  {pos:true, t:'{nom} annonce un rachat géant de ses propres actions', x:'{nom} va racheter pour {n:20-90} milliards de dollars de ses actions. Il en restera moins sur le marché.', w:'Moins d\'actions sur le marché, c\'est une plus grosse part des profits pour chacune.'},
+  {pos:true, t:'Un géant veut racheter toute l\'entreprise {nom}', x:'Une offre officielle arrive à la dernière minute : {n:25-40} % de plus que le prix de l\'action en bourse.', w:'Quand quelqu\'un offre plus cher pour racheter toute l\'entreprise, l\'action grimpe vers le prix offert.'},
+  {pos:false, t:'Des erreurs dans les comptes de {nom}', x:'{nom} avoue que ses profits des derniers mois étaient plus petits que ce qu\'elle avait annoncé. Les autorités ouvrent une enquête.', w:'En bourse, la confiance est essentielle : quand une entreprise cache la vérité, les investisseurs fuient.'},
+  {pos:false, t:'Cyberattaque géante chez {nom}', x:'Tous les systèmes informatiques de {nom} sont bloqués {en}, quelques minutes avant la fermeture de la bourse.', w:'Une attaque informatique coûte cher et fait perdre la confiance des clients.'}];
+function newsFinale(){
+  V.finale = true;
+  const d = pickOne(DEFS.filter(x => !V.arc || x.sym !== V.arc.sym)), F = pickOne(FINALES), ctx = newCtx(d.sym);
+  return {kind:'finale', sym:d.sym, syms:[d.sym], pos:F.pos, imp:(F.pos ? 1 : -1)*rand(.14,.22),
+    title:'Coup de théâtre : ' + (ft => F.t[0] === '{' ? ft : ft.charAt(0).toLowerCase() + ft.slice(1))(fillText(F.t, d.sym, F.pos, ctx)), text:fillText(F.x, d.sym, F.pos, ctx), why:F.w, src:pickOne(SOURCES)};
+}
+
+function makeNews(force){
+  let o;
+  if (force === 'finale') o = newsFinale();
+  else if (force === 'arc') o = arcStep();
+  else if (V.pend){
+    const P = V.pend; V.pend = null;
+    o = P.kind === 'rumor' ? Object.assign({kind:'suite', sym:P.sym, syms:[P.sym]}, rumorFollow(P)) : Object.assign({kind:'macro'}, macroFollow(P));
   } else {
-    const pool = DEFS.filter(d => d.sym !== lastNewsSym);
-    const d = pool[Math.floor(Math.random()*pool.length)];
-    lastNewsSym = d.sym;
-    const positive = Math.random() < 0.72;
-    const k = positive ? 'pos' : 'neg', text = uniqueNews(NEWS[d.sym][k].concat(GENERIC[k]), d.sym, positive);
-    boost(d.sym, positive ? rand(.10,.25) : -rand(.08,.16));
-    item = {t:V.t, sym:d.sym, syms:[d.sym], text, pos:positive};
+    const late = roundLeft() < 110, early = V.manche === 1 && MANCHES() > 1;
+    const kind = weighted([['company',30],['earnings',16],['analyst',12],['market',10],['insider',6],['rival',7],['rumor', late || early ? 0 : 10],['teaser', late ? 0 : 8]]);
+    if (kind === 'market'){
+      const fresh = MARKET_NEWS.filter(x => !usedTpl.includes(x.text)), m = pickOne(fresh.length ? fresh : MARKET_NEWS);
+      o = {kind, sym:'MARCHÉ', syms:m.syms === 'ALL' ? ALL() : m.syms, pos:m.pos, imp:m.pos ? rand(.05,.09) : -rand(.04,.08), text:uniqueNews([m.text], null, m.pos)};
+      lastNewsSym = null;
+    } else if (kind === 'teaser'){ o = newsTeaser(); lastNewsSym = null; }
+    else {
+      const pool = DEFS.filter(x => x.sym !== lastNewsSym), d = pickOne(pool);
+      lastNewsSym = d.sym;
+      if (kind === 'company'){
+        const pos = Math.random() < .62, k = pos ? 'pos' : 'neg';
+        o = {pos, imp:pos ? rand(.08,.18) : -rand(.07,.14), text:uniqueNews(NEWS[d.sym][k].concat(GENERIC[k]), d.sym, pos)};
+      } else o = ({earnings:newsEarnings, analyst:newsAnalyst, insider:newsInsider, rival:newsRival, rumor:newsRumor})[kind](d);
+      o.kind = o.kind || kind; o.sym = d.sym; o.syms = [d.sym];
+    }
   }
+  publishNews(o);
+}
+function publishNews(o){
+  const I = intensity();
+  if (o.imps) for (const [s,v] of Object.entries(o.imps)) boost(s, v*I);
+  else if (o.imp) for (const s of o.syms) boost(s, o.imp * I * (o.syms.length > 1 ? rand(.7,1.2) : 1));
+  const item = mkNews({kind:o.kind, sym:o.sym, syms:o.syms, pos:o.pos, title:elide(o.title || ''), text:elide(o.text), why:o.why || '', ep:o.ep || 0});
+  if (o.src) item.src = o.src;
+  memAdd('h', item.text);
   V.news.unshift(item); V.news = V.news.slice(0, 30);
-  V.nextNews = Math.round(rand(90,150));
+  V.nextNews = V.pend ? V.pend.delay : nextGap();
   hostSave(); broadcast();
 }
 
@@ -736,11 +1206,15 @@ function hostNet(){
   for (const c of hostClients){ try { c.end(true); } catch(e){} }
   hostClients = [];
   const base = topicBase(GAME);
-  for (const url of BROKERS){
+  for (const b of BROKERS){
     let c;
-    try { c = mqtt.connect(url, {clientId:'bdlc-h-' + rid(), clean:true, connectTimeout:8000, reconnectPeriod:3000, keepalive:30}); } catch(e){ continue; }
-    c.on('connect', () => { netErr = ''; c.subscribe(base + '/up'); broadcast(true); renderHost(); });
-    c.on('message', (topic, buf) => { if (topic !== topicBase(GAME) + '/up') return; let d; try { d = JSON.parse(buf.toString()); } catch(e){ return; } onPlayerMsg(d); });
+    try { c = mqtt.connect(b.url, brokerOpts(b, {clientId:'bdlc-h-' + rid(), connectTimeout:8000, reconnectPeriod:3000})); } catch(e){ continue; }
+    c.on('connect', () => { netErr = ''; c.memAt = Date.now() + 4000; c.subscribe([base + '/up', MEM_TOPIC]); broadcast(true); renderHost(); });
+    c.on('message', (topic, buf) => {
+      let d; try { d = JSON.parse(buf.toString()); } catch(e){ return; }
+      if (topic === MEM_TOPIC) return memMerge(d);
+      if (topic === topicBase(GAME) + '/up') onPlayerMsg(d);
+    });
     c.on('close', () => renderHost());
     c.on('error', () => {});
     hostClients.push(c);
@@ -752,9 +1226,17 @@ function publishAll(topic, obj, retain){
   const s = JSON.stringify(obj);
   for (const c of hostClients){ if (c.connected){ try { c.publish(topic, s, {qos:0, retain:!!retain}); } catch(e){} } }
 }
-function publicTeams(){ return teams.map(t => ({id:t.id, name:t.name, size:t.size, cash:t.cash, hold:t.hold, orders:t.orders})); }
-// Les annonces restent sur l'écran du prof : on ne les envoie pas aux élèves.
-function statePacket(){ const s = serialize(60); s.news = []; s.nextNews = 0; return {type:'state', alive:Date.now(), s, teams:publicTeams()}; }
+// la mémoire des annonces est partagée avec toutes les parties du monde (on attend d'avoir lu celle du relais avant d'écrire)
+function memPublish(){
+  if (!memDirty) return;
+  const s = JSON.stringify(globalMem); let sent = false;
+  for (const c of hostClients){ if (c.connected && Date.now() > (c.memAt || 0)){ try { c.publish(MEM_TOPIC, s, {qos:0, retain:true}); sent = true; } catch(e){} } }
+  if (sent) memDirty = false;
+}
+const avgCost = t => { const o = {}; for (const [s,p] of Object.entries((t.st && t.st.pos) || {})) if (p.q > 0) o[s] = +(p.c/p.q).toFixed(2); return o; };
+function publicTeams(){ return teams.map(t => ({id:t.id, name:t.name, size:t.size, cash:t.cash, hold:t.hold, orders:t.orders, avg:avgCost(t), mis:t.mis || {}, rdone:!!(t.r && t.r.done), recap:t.recap || null})); }
+// Les annonces restent sur l'écran du prof : on ne les envoie pas aux élèves (ni la suite des rumeurs et du feuilleton).
+function statePacket(){ const s = serialize(60); s.news = []; s.nextNews = 0; s.pend = null; s.arc = null; return {type:'state', alive:Date.now(), s, teams:publicTeams()}; }
 let lastCast = 0, castTimer = null;
 function broadcast(now){
   // au plus une fois toutes les 0,8 s, pour ne pas surcharger le relais
@@ -762,24 +1244,61 @@ function broadcast(now){
   clearTimeout(castTimer);
   castTimer = setTimeout(() => { lastCast = Date.now(); publishAll(topicBase(GAME) + '/state', statePacket(), true); }, wait);
 }
-function reply(cid, reqId, ok, extra){ publishAll(topicBase(GAME) + '/r/' + cid, Object.assign({type:'reply', reqId, ok}, extra), false); }
+function reply(cid, reqId, ok, extra){
+  const m = Object.assign({type:'reply', reqId, ok}, extra);
+  doneReq.set(cid + ':' + reqId, m);
+  publishAll(topicBase(GAME) + '/r/' + cid, m, false);
+}
+
+/* ----- missions de manche : un petit objectif clair à chaque manche ----- */
+const MISSIONS = {
+  div3:'Possédez au moins 3 entreprises différentes en même temps.',
+  hunt:'Réagissez à une annonce en moins de 30 secondes, dans le bon sens : acheter si elle est bonne, vendre si elle est mauvaise.',
+  gain:'Finissez la manche avec plus d\'argent qu\'au début de la manche.',
+  trade5:'Faites au moins 5 achats ou ventes pendant la manche.',
+  sellwin:'Vendez une action plus cher que le prix auquel vous l\'avez achetée.',
+  cash20:'Prudence : finissez la manche en gardant au moins 20 % de votre argent en dollars (pas en actions).'};
+function pickMission(){
+  const ks = Object.keys(MISSIONS).filter(k => k !== V.mission && (V.manche > 1 || !['sellwin','gain','cash20'].includes(k)));
+  V.mission = pickOne(ks);
+}
+const roundStats = t => t.r || (t.r = {v0:teamValue(t), n:0, hunt:0, sellwin:0, done:false});
+function startRoundTeams(){ for (const t of teams) t.r = {v0:teamValue(t), n:0, hunt:0, sellwin:0, done:false}; }
+function missionCheck(t, end){
+  const m = V.mission, r = roundStats(t); if (!m || r.done) return;
+  let ok = false;
+  if (m === 'div3') ok = Object.values(t.hold||{}).filter(q => q > 0).length >= 3;
+  else if (m === 'hunt') ok = r.hunt > 0;
+  else if (m === 'trade5') ok = r.n >= 5;
+  else if (m === 'sellwin') ok = r.sellwin > 0;
+  else if (end && m === 'gain') ok = teamValue(t) > r.v0;
+  else if (end && m === 'cash20') ok = r.n > 0 && t.cash >= .2*teamValue(t);
+  if (ok){ r.done = true; t.mis = t.mis || {}; t.mis[V.manche] = true; }
+}
 
 function onPlayerMsg(d){
   if (!d || typeof d !== 'object' || typeof d.type !== 'string' || typeof d.cid !== 'string') return;
   seen[d.cid] = Date.now();
   if (d.type === 'ping') return;
-  // le même message peut arriver par plusieurs relais : on ne le traite qu'une fois
+  if (typeof d.reqId !== 'string') return;
+  // le même message peut arriver par plusieurs relais (ou être renvoyé) : on ne le traite qu'une fois,
+  // et si la réponse s'était perdue, on la renvoie
   const key = d.cid + ':' + d.reqId;
-  if (doneReq.has(key)) return;
-  doneReq.add(key); if (doneReq.size > 2000) doneReq.clear();
+  if (doneReq.has(key)){ const m = doneReq.get(key); if (m) publishAll(topicBase(GAME) + '/r/' + d.cid, m, false); return; }
+  doneReq.set(key, null);
+  if (doneReq.size > 3000) doneReq.delete(doneReq.keys().next().value);
   const c = d.cid, id = d.reqId;
   if (d.type === 'create'){
     const name = String(d.name || '').trim().replace(/\s+/g,' ').slice(0,24);
     const size = Math.min(3, Math.max(1, Math.floor(+d.size) || 1));
     if (!name) return reply(c, id, false, {msg:'Écris le nom de ton équipe.'});
-    if (teams.some(t => t.name.toLowerCase() === name.toLowerCase())) return reply(c, id, false, {msg:'Ce nom est déjà pris. Si c\'est ton équipe, utilise « Mon équipe est déjà inscrite ».'});
+    const same = teams.find(t => t.name.toLowerCase() === name.toLowerCase());
+    // le même appareil réessaie (sa première réponse s'est perdue) : on lui redonne son équipe
+    if (same && same.cid === c) return reply(c, id, true, {teamId:same.id, code:same.code});
+    if (same) return reply(c, id, false, {msg:'Ce nom est déjà pris. Si c\'est ton équipe, utilise « Mon équipe est déjà inscrite ».'});
     if (teams.length >= 40) return reply(c, id, false, {msg:'Il y a déjà trop d\'équipes.'});
-    const t = {id:'t' + Math.random().toString(36).slice(2,9), name, size, code:String(1000 + Math.floor(Math.random()*9000)), cash:START_CASH, hold:{}, orders:[], created:Date.now()};
+    if (V.status === 'fini') return reply(c, id, false, {msg:'Cette partie est terminée. Attends que le prof en lance une nouvelle.'});
+    const t = {id:'t' + Math.random().toString(36).slice(2,9), name, size, code:String(1000 + Math.floor(Math.random()*9000)), cash:CASH(), hold:{}, orders:[], st:blankStats(), cid:c, created:Date.now()};
     teams.push(t); hostSave(); renderHost(); broadcast();
     return reply(c, id, true, {teamId:t.id, code:t.code});
   }
@@ -806,6 +1325,18 @@ function onPlayerMsg(d){
     }
     t.cash = +t.cash.toFixed(2);
     t.orders = [{d:dir, q, s:sym, p:+price.toFixed(2), m:V.manche}].concat(t.orders||[]).slice(0,12);
+    // statistiques pour le bilan, les médailles et les missions
+    const st = t.st || (t.st = blankStats()), r = roundStats(t), ps = st.pos[sym] || (st.pos[sym] = {q:0, c:0});
+    st.n++; r.n++; st.big = Math.max(st.big, cost);
+    if (dir > 0){ st.buy[sym] = (st.buy[sym]||0) + cost; ps.q += q; ps.c += cost; if (!st.syms.includes(sym)) st.syms.push(sym); }
+    else {
+      st.sell[sym] = (st.sell[sym]||0) + cost;
+      const avg = ps.q > 0 ? ps.c/ps.q : price;
+      if (price > avg*1.001) r.sellwin++;
+      ps.c = Math.max(0, ps.c - avg*Math.min(q, ps.q)); ps.q = Math.max(0, ps.q - q); if (!ps.q) ps.c = 0;
+    }
+    if (V.news.some(n => V.t - n.t <= 30 && n.kind !== 'teaser' && n.kind !== 'open' && newsSyms(n).includes(sym) && n.pos === (dir > 0))){ st.hunt++; r.hunt++; }
+    missionCheck(t, false);
     hostSave(); broadcast(); renderHost();
     return reply(c, id, true, {msg:`${dir>0?'Acheté':'Vendu'} : ${q} ${sym} à ${money(price)} (${money(cost)}).`});
   }
@@ -831,11 +1362,33 @@ function buildHost(){
     if (st === 'en_cours') V.status = 'pause';
     else if (st === 'pause') V.status = 'en_cours';
     else {
+      const first = st === 'attente';
       if (st === 'fin_manche'){ V.manche++; for (const k in boosts) delete boosts[k]; }
-      V.roundStart = V.t; V.nextNews = Math.round(rand(45,75)); V.status = 'en_cours';
+      V.roundStart = V.t; V.status = 'en_cours';
+      pickMission(); startRoundTeams();
+      if (first){
+        lsSet('bdlc-cfg', JSON.stringify(V.cfg));
+        // un début différent à chaque partie : une entreprise vedette (le feuilleton) et une ambiance d'ouverture
+        pickArc(); publishNews(newsOpening());
+        V.nextNews = Math.round(rand(35,55));
+      } else V.nextNews = Math.round(rand(30,50));
+      keepAwake();
     }
     hostSave(); broadcast(); renderHost();
   };
+  // réglages : modifiables seulement avant de commencer
+  const fillSel = (id, opts, lab, val) => { $(id).innerHTML = opts.map(o => `<option value="${o}">${lab(o)}</option>`).join(''); $(id).value = String(val); };
+  fillSel('cfgCash', CASH_OPTS, o => money0(o), CASH());
+  fillSel('cfgMan', MANCHE_OPTS, o => `${o} manche${o>1?'s':''}`, MANCHES());
+  fillSel('cfgRound', ROUND_OPTS, o => `${o} minutes`, ROUND()/60);
+  const onCfg = () => {
+    if (V.status !== 'attente') return;
+    V.cfg = cleanCfg({cash:+$('cfgCash').value, manches:+$('cfgMan').value, round:+$('cfgRound').value*60});
+    for (const t of teams){ t.cash = CASH(); t.hold = {}; }
+    lsSet('bdlc-cfg', JSON.stringify(V.cfg));
+    hostSave(); broadcast(); renderHost();
+  };
+  ['cfgCash','cfgMan','cfgRound'].forEach(id => $(id).onchange = onCfg);
   $('speedBtn').onclick = () => { V.speed = V.speed === 1 ? 2 : V.speed === 2 ? 5 : 1; startEngine(); renderHost(); };
   $('newsBtn').onclick = () => { if (V.status !== 'en_cours') return; makeNews(); renderHost(); };
   $('fsBtn').onclick = () => { try { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); p && p.catch(()=>{}); } catch(e){} };
@@ -843,8 +1396,8 @@ function buildHost(){
     const b = e.currentTarget;
     if (!resetArmed){ resetArmed = true; b.textContent = 'Sûr ? Cliquez encore'; b.classList.add('on'); setTimeout(() => { resetArmed = false; b.textContent = 'Recommencer'; b.classList.remove('on'); }, 3000); return; }
     resetArmed = false; b.textContent = 'Recommencer'; b.classList.remove('on');
-    V = blankView(); for (const k in boosts) delete boosts[k];
-    for (const t of teams){ t.cash = START_CASH; t.hold = {}; t.orders = []; }
+    V = blankView(V.cfg); for (const k in boosts) delete boosts[k];
+    for (const t of teams){ t.cash = CASH(); t.hold = {}; t.orders = []; t.st = blankStats(); t.recap = null; t.mis = {}; t.r = null; }
     startEngine(); hostSave(); broadcast(); renderHost();
   };
   let newArmed = false;
@@ -855,7 +1408,7 @@ function buildHost(){
     // on efface l'ancienne partie du relais, puis on en crée une neuve avec un autre code
     for (const c of hostClients){ if (c.connected){ try { c.publish(topicBase(GAME) + '/state', '', {retain:true}); } catch(_){} } }
     GAME = String(10000 + Math.floor(Math.random()*90000));
-    V = blankView(); teams = []; for (const k in boosts) delete boosts[k];
+    V = blankView(V.cfg); teams = []; for (const k in boosts) delete boosts[k];
     startEngine(); hostSave(); hostNet(); renderHost();
   };
   $('wipeBtn').onclick = e => {
@@ -879,8 +1432,8 @@ function startLabel(){
 function renderHost(){
   if (ROLE !== 'host') return;
   const st = V.status;
-  $('manche').textContent = `${Math.min(V.manche,MANCHES)} / ${MANCHES}`;
-  $('clock').textContent = st === 'attente' ? mmss(ROUND) : mmss(roundLeft());
+  $('manche').textContent = `${Math.min(V.manche,MANCHES())} / ${MANCHES()}`;
+  $('clock').textContent = st === 'attente' ? mmss(ROUND()) : mmss(roundLeft());
   $('newsCount').textContent = V.news.length;
   const iv = indexVal(), ic = (iv/1000-1)*100;
   $('idx').innerHTML = `${iv.toFixed(2)} <span class="${ic>=0?'up':'down'}">${pct(ic)}</span>`;
@@ -935,13 +1488,25 @@ function renderHost(){
   renderBoard(); renderFlash(); renderVictory();
 
   const nl = $('newsList');
-  const nh = V.news.length ? V.news.map(n => `<li class="${n.pos?'':'neg'}"><time>${mmss(n.t)}</time><b>${esc(n.sym)}</b> ${esc(n.text)}</li>`).join('') : '<li class="empty" style="border:0;padding:0">Aucune annonce pour l\'instant.</li>';
+  const nh = V.news.length ? V.news.map(n => `<li class="${n.pos||n.kind==='teaser'?'':'neg'}"><time>${mmss(n.t)}</time><b>${esc(n.sym)}</b> ${n.title ? `<b>${esc(n.title)}</b> — ` : ''}${esc(n.text)}${n.src || n.clk ? `<span class="src">${esc([n.src, n.clk].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('') : '<li class="empty" style="border:0;padding:0">Aucune annonce pour l\'instant.</li>';
+  // réglages, mission de la manche, bilans
+  const lock = st !== 'attente';
+  ['cfgCash','cfgMan','cfgRound'].forEach(id => { $(id).disabled = lock; });
+  if (lock){ $('cfgCash').value = String(CASH()); $('cfgMan').value = String(MANCHES()); $('cfgRound').value = String(ROUND()/60); }
+  $('cfgNote').textContent = lock ? 'Les réglages sont bloqués pendant la partie. Clique sur « Recommencer » pour les changer.' : 'Tu peux changer ces réglages jusqu\'à ce que tu cliques sur Commencer.';
+  const mp = $('missionPanel'); mp.hidden = !V.mission || st === 'attente' || st === 'fini';
+  if (!mp.hidden){ const nOk = teams.filter(t => t.r && t.r.done).length; $('missionTxt').textContent = `${MISSIONS[V.mission] || ''} — réussie par ${nOk} équipe${nOk>1?'s':''} sur ${teams.length}.`; }
+  const rp = $('recapPanel'); rp.hidden = st !== 'fini';
+  if (!rp.hidden){
+    const rh = teams.filter(t => t.recap).sort((a,b) => b.recap.v - a.recap.v).map(t => `<div class="rc"><b>${esc(t.name)}</b> · ${money0(t.recap.v)} <span class="${t.recap.g>=0?'up':'down'}">${pct(t.recap.g)}</span><br>${t.recap.medals.map(k => medalHtml(k)).join('')}<br><span class="muted">Missions réussies : ${Object.keys(t.mis||{}).length} / ${MANCHES()}</span></div>`).join('') || '<p class="note">Aucune équipe.</p>';
+    if ($('recaps').dataset.h !== rh){ $('recaps').dataset.h = rh; $('recaps').innerHTML = rh; }
+  }
   if (nl.dataset.h !== nh){ nl.dataset.h = nh; nl.innerHTML = nh; }
 }
 function renderBoard(){
   const ranked = teams.map(tm => ({tm, v:teamValue(tm)})).sort((a,b) => b.v-a.v);
   const html = !ranked.length ? '<tr><td class="empty">Aucune équipe pour l\'instant. Donnez le site et le code à la classe.</td></tr>' : ranked.map((r,k) => {
-    const g = (r.v/START_CASH-1)*100;
+    const g = (r.v/CASH()-1)*100;
     return `<tr><td class="rk">${k+1}</td><td class="tm">${esc(r.tm.name)}<button type="button" class="del" data-del="${esc(r.tm.id)}" aria-label="Retirer ${esc(r.tm.name)}">×</button>
       <span class="mb">${esc(teamWho(r.tm))} · code ${esc(r.tm.code)}</span></td>
       <td class="val num">${money0(r.v)}</td><td class="pc num ${g>=0?'up':'down'}">${pct(g)}</td></tr>`;
@@ -954,7 +1519,7 @@ function renderFlash(){
   let tag, txt, right, cls = '';
   if (st === 'attente'){
     cls = 'wait'; tag = 'Inscriptions';
-    txt = `Allez sur ${esc(SITE.replace(/^https?:\/\//,''))} et entrez le code <span class="num">${esc(GAME)}</span><small>${teams.length} équipe${teams.length>1?'s':''} inscrite${teams.length>1?'s':''} · 1 à 3 joueurs par équipe · ${MANCHES} manches de ${ROUND/60} min</small>`;
+    txt = `Allez sur ${esc(SITE.replace(/^https?:\/\//,''))} et entrez le code <span class="num">${esc(GAME)}</span><small>${teams.length} équipe${teams.length>1?'s':''} inscrite${teams.length>1?'s':''} · 1 à 3 joueurs par équipe · ${MANCHES()} manche${MANCHES()>1?"s":""} de ${ROUND()/60} min</small>`;
     right = '<button class="go" id="bigStart" type="button">Commencer la manche 1</button>';
   } else if (st === 'fin_manche' || st === 'fini'){
     cls = 'wait'; const r = V.results.find(x => x.manche === V.manche), top = r ? r.top : [];
@@ -963,8 +1528,8 @@ function renderFlash(){
       + `<small>${top.slice(1).map((x,i) => `${i+2}<sup>e</sup> ${esc(x.name)} · ${money0(x.v)}`).join('  ·  ')}${st === 'fini' ? '' : ' — l\'argent et les actions restent pour la manche suivante.'}</small>`;
     right = st === 'fini' ? 'Bravo à tous !' : `<button class="go" id="bigStart" type="button">Manche ${V.manche+1}</button>`;
   } else {
-    if (n){ cls = n.pos ? '' : 'neg'; tag = newsTag(n); txt = `${esc(n.text)}<small>${esc(newsSub(n))}</small>`; }
-    else { tag = 'Marché ouvert'; txt = 'C\'est parti ! Chaque équipe a 100 000 $. Une annonce arrive toutes les 2 à 3 minutes.<small>Achetez et vendez sur la page de votre équipe.</small>'; }
+    if (n){ cls = n.kind === 'teaser' || n.kind === 'open' ? '' : n.pos ? '' : 'neg'; tag = newsTag(n); txt = newsHtml(n); }
+    else { tag = 'Marché ouvert'; txt = `C'est parti ! Chaque équipe a ${money0(CASH())}. Écoutez bien les annonces.<small>Achetez et vendez sur la page de votre équipe.</small>`; }
     right = st === 'pause' ? 'Marché en pause<b>⏸</b>' : `Prochaine annonce<b>${mmss(Math.max(0,V.nextNews))}</b>`;
   }
   f.className = 'flash ' + cls + (f.classList.contains('pop') ? ' pop' : '');
@@ -972,6 +1537,9 @@ function renderFlash(){
   if ($('flashTxt').dataset.h !== txt){ $('flashTxt').dataset.h = txt; $('flashTxt').innerHTML = txt; }
   const r = $('flashRight');
   if (r.dataset.h !== right){ r.dataset.h = right; r.innerHTML = right; const bs = $('bigStart'); if (bs) bs.onclick = () => $('startBtn').click(); }
+  // la barre d'annonce change de hauteur : on garde toujours assez de place en bas pour ne rien cacher
+  const pb = (f.offsetHeight + 16) + 'px';
+  if (document.body.style.paddingBottom !== pb) document.body.style.paddingBottom = pb;
 }
 
 /* ----- podium ----- */
@@ -980,11 +1548,11 @@ function renderVictory(){
   const box = $('victory');
   if (V.status !== 'fini'){ vicShown = false; vicClosed = false; box.hidden = true; cancelAnimationFrame(confettiRaf); return; }
   if (vicShown || vicClosed) return;
-  const r = V.results.find(x => x.manche === MANCHES) || V.results[V.results.length-1];
+  const r = V.results.find(x => x.manche === MANCHES()) || V.results[V.results.length-1];
   const top = r ? r.top : [], w = top[0];
   vicShown = true;
   $('vicName').textContent = w ? w.name : 'Aucune équipe';
-  $('vicSub').textContent = w ? `${w.who ? w.who + ' · ' : ''}${money0(w.v)} (${pct((w.v/START_CASH-1)*100)}) après ${MANCHES} manches` : '';
+  $('vicSub').textContent = w ? `${w.who ? w.who + ' · ' : ''}${money0(w.v)} (${pct((w.v/CASH()-1)*100)}) après ${MANCHES()} manche${MANCHES()>1?"s":""}` : '';
   const col = (i, cls) => {
     const t = top[i];
     return `<div class="pod ${cls}${t ? '' : ' empty'}"><div class="who">${t ? `<b>${esc(t.name)}</b><span>${esc(t.who || '')}</span><span class="num">${money0(t.v)}</span>` : '<span>—</span>'}</div><div class="block">${i+1}</div></div>`;
@@ -1013,96 +1581,111 @@ function startConfetti(){
    PAGE DES ÉQUIPES : se connecte à l'écran du prof avec le code
    ===================================================================== */
 // La partie choisie est gardée seulement dans cet onglet : en rouvrant le site, on entre le code du jour.
-let mc = null, cGame = ssGet('bdlc-game'), connected = false, cErr = '', gotState = false, lastAlive = 0;
+// On se connecte à TOUS les relais en même temps : on prend la partie sur celui qui répond le premier,
+// et les ordres partent par tous les relais (l'écran du prof ne les compte qu'une fois).
+let clients = [], cGame = ssGet('bdlc-game'), cErr = '', gotState = false, lastAlive = 0, lastAliveSeen = 0, connectT0 = 0;
 let myTeam = null; // {id, code}
-let reqN = 0; const pending = {};
-let busy = false, plMsg = '', plMsgOk = true, plBuilt = '', plLastNews = null, ntSize = 2, stateTimer = null, pingTimer = null;
+const pending = {};
+let busy = false, plMsg = '', plMsgOk = true, plBuilt = '', ntSize = 2;
 let CID = lsGet('bdlc-cid'); if (!CID){ CID = rid() + rid(); lsSet('bdlc-cid', CID); }
 const loadMyTeam = () => { try { myTeam = JSON.parse(lsGet('bdlc-team-' + cGame) || 'null'); } catch(e){ myTeam = null; } };
 const saveMyTeam = t => { myTeam = t; lsSet('bdlc-team-' + cGame, t ? JSON.stringify(t) : null); };
 const myPublic = () => myTeam ? teams.find(t => t.id === myTeam.id) : null;
+const isConn = () => clients.some(c => c.connected);
 
 function playerConnect(){
   if (!cGame){ renderPlayer(); return; }
-  if (typeof mqtt === 'undefined'){ cErr = 'Le module réseau n\'a pas pu se charger. Vérifie internet puis recharge la page.'; renderPlayer(); return; }
-  loadMyTeam();
-  connectBroker(0);
+  if (typeof mqtt === 'undefined'){ cErr = 'Le jeu n\'a pas pu se charger complètement. Vérifie internet puis recharge la page.'; renderPlayer(); return; }
+  loadMyTeam(); gotState = false;
+  connectAll();
 }
-// Essaie les relais un par un, jusqu'à trouver celui où la partie du prof répond.
-function connectBroker(i){
-  clearTimeout(stateTimer);
-  try { mc && mc.end(true); } catch(e){}
-  connected = false; gotState = false;
-  if (i >= BROKERS.length){
-    cErr = `Aucune partie avec le code ${cGame}. Vérifie le code au tableau, ou demande au prof si son écran est bien ouvert.`;
-    renderPlayer();
-    stateTimer = setTimeout(() => connectBroker(0), 6000);
-    return;
-  }
+function closeAll(){ for (const c of clients){ try { c.end(true); } catch(e){} } clients = []; }
+function connectAll(){
+  closeAll();
+  // on garde l'écran actuel et les demandes en cours : elles repartent toutes seules par les nouvelles connexions
+  lastAliveSeen = 0; connectT0 = Date.now();
   const base = topicBase(cGame), game = cGame;
-  const c = mqtt.connect(BROKERS[i], {clientId:'bdlc-p-' + rid(), clean:true, connectTimeout:7000, reconnectPeriod:3000, keepalive:30});
-  mc = c;
-  stateTimer = setTimeout(() => { if (mc === c && !gotState) connectBroker(i+1); }, 9000);
-  c.on('connect', () => {
-    if (mc !== c) return;
-    connected = true; cErr = '';
-    c.subscribe([base + '/state', base + '/r/' + CID]);
-    sendUp({type:'ping'});
-    renderPlayer();
-  });
-  c.on('message', (topic, buf) => {
-    if (mc !== c || game !== cGame) return;
-    const txt = buf.toString(); if (!txt) return;
-    let d; try { d = JSON.parse(txt); } catch(e){ return; }
-    onHostMsg(d);
-  });
-  c.on('close', () => { if (mc === c){ connected = false; renderPlayer(); } });
-  c.on('error', () => {});
+  for (const b of BROKERS){
+    let c;
+    try { c = mqtt.connect(b.url, brokerOpts(b, {clientId:'bdlc-p-' + rid(), connectTimeout:8000, reconnectPeriod:3000})); } catch(e){ continue; }
+    clients.push(c);
+    c.on('connect', () => {
+      if (!clients.includes(c)) return;
+      c.subscribe([base + '/state', base + '/r/' + CID]);
+      sendUp({type:'ping'});
+      renderPlayer();
+    });
+    c.on('message', (topic, buf, pkt) => {
+      if (!clients.includes(c) || game !== cGame) return;
+      const txt = buf.toString(); if (!txt) return;
+      let d; try { d = JSON.parse(txt); } catch(e){ return; }
+      onHostMsg(d, !!(pkt && pkt.retain));
+    });
+    c.on('close', () => { if (clients.includes(c)) renderPlayer(); });
+    c.on('error', () => {});
+  }
+  renderPlayer();
 }
 function sendUp(obj){
-  if (!mc || !mc.connected) return false;
-  try { mc.publish(topicBase(cGame) + '/up', JSON.stringify(Object.assign({cid:CID}, obj)), {qos:0}); return true; } catch(e){ return false; }
+  const s = JSON.stringify(Object.assign({cid:CID}, obj)); let ok = false;
+  for (const c of clients){ if (c.connected){ try { c.publish(topicBase(cGame) + '/up', s, {qos:0}); ok = true; } catch(e){} } }
+  return ok;
 }
-function onHostMsg(d){
+function onHostMsg(d, retained){
   if (!d || typeof d !== 'object') return;
   if (d.type === 'state'){
-    // une vieille partie abandonnée (plus de 2 minutes sans nouvelles) ne compte pas
-    if (typeof d.alive === 'number' && Date.now() - d.alive > 120000 && !gotState){ return; }
-    lastAlive = Date.now();
+    const alive = typeof d.alive === 'number' ? d.alive : 0;
+    // un vieux message gardé par un relais (écran du prof fermé depuis longtemps) : on attend un message « en direct »
+    if (retained && !gotState && Date.now() - alive > 120000) return;
+    // un message plus vieux, arrivé en retard par un autre relais : on l'ignore
+    if (alive && alive < lastAliveSeen) return;
+    lastAliveSeen = alive; lastAlive = Date.now();
     V = viewFrom(d.s); teams = Array.isArray(d.teams) ? d.teams : []; gotState = true; cErr = '';
     if (myTeam && !teams.some(t => t.id === myTeam.id)){ saveMyTeam(null); plBuilt = ''; }
     renderPlayer();
   } else if (d.type === 'reply'){
     const p = pending[d.reqId]; if (!p) return;
-    delete pending[d.reqId];
+    delete pending[d.reqId]; p.stop();
     d.ok ? p.res(d) : p.rej(d);
   }
 }
+// Une demande (inscription, achat…) est renvoyée toute seule si la réponse tarde : elle n'est jamais faite deux fois.
 function request(m){
   return new Promise((res, rej) => {
-    if (!connected || !gotState) return rej({msg:'Pas connecté à la partie. Attends une seconde et réessaie.'});
-    const id = rid(); pending[id] = {res, rej};
-    if (!sendUp(Object.assign({}, m, {reqId:id}))){ delete pending[id]; return rej({msg:'Envoi impossible. Réessaie.'}); }
-    setTimeout(() => { if (pending[id]){ delete pending[id]; rej({msg:'La partie ne répond pas. Réessaie.'}); } }, 8000);
+    if (!gotState) return rej({msg:'Pas encore connecté à la partie. Attends une seconde et réessaie.'});
+    if (!isConn()) return rej({msg:'Connexion perdue. Reconnexion en cours… réessaie dans quelques secondes.'});
+    const id = rid(), msg = Object.assign({}, m, {reqId:id});
+    const again = setInterval(() => sendUp(msg), 2500);
+    pending[id] = {res, rej, stop:() => clearInterval(again)};
+    if (!sendUp(msg)){ delete pending[id]; clearInterval(again); return rej({msg:'Envoi impossible. Vérifie internet et réessaie.'}); }
+    setTimeout(() => { if (pending[id]){ delete pending[id]; clearInterval(again); rej({msg:'La partie ne répond pas. Vérifie internet et réessaie.'}); } }, 10000);
   });
+}
+// Message clair quand on n'arrive pas à rejoindre
+function joinHelp(){
+  const secs = (Date.now() - connectT0)/1000;
+  if (cErr) return cErr;
+  if (secs < 8) return `Connexion à la partie ${cGame}…`;
+  if (!isConn()) return 'Impossible de joindre internet. Vérifie le wifi. Si le wifi de l\'école bloque le jeu, essaie avec les données cellulaires.';
+  return `On ne trouve pas la partie ${cGame}. Vérifie : 1) le code écrit au tableau ; 2) l'écran du prof est bien ouvert. On continue de chercher…`;
 }
 
 function renderPlayer(){
   if (ROLE !== 'player') return;
   const body = $('plBody');
   if (!cGame) return renderGameCode(body);
-  if (!connected || !gotState){
-    plBuilt = ''; $('who').dataset.h = '';
-    $('who').innerHTML = `<span class="muted num">Partie ${esc(cGame)}</span><button type="button" id="chgGame">Changer de code</button>`;
-    $('chgGame').onclick = changeGame;
-    body.innerHTML = `<section class="panel"><p class="note">${cErr ? esc(cErr) : `Connexion à la partie ${esc(cGame)}…`}</p></section>`;
+  if (!gotState){
+    const wh = `<span class="muted num">Partie ${esc(cGame)}</span><button type="button" id="chgGame">Changer de code</button>`;
+    if ($('who').dataset.h !== wh){ $('who').dataset.h = wh; $('who').innerHTML = wh; $('chgGame').onclick = changeGame; }
+    const bh = `<section class="panel"><p class="note">${esc(joinHelp())}</p></section>`;
+    if (plBuilt !== 'wait:' + bh){ plBuilt = 'wait:' + bh; body.innerHTML = bh; }
     return;
   }
   const tm = myPublic();
   if (!tm) return renderSignup(body);
   renderTeam(body, tm);
 }
-function changeGame(){ clearTimeout(stateTimer); cGame = null; ssSet('bdlc-game', null); connected = false; gotState = false; cErr = ''; try { mc && mc.end(true); } catch(e){} mc = null; plBuilt = ''; renderPlayer(); }
+function changeGame(){ closeAll(); cGame = null; ssSet('bdlc-game', null); gotState = false; cErr = ''; plBuilt = ''; renderPlayer(); }
 
 function renderGameCode(body){
   $('who').innerHTML = '';
@@ -1190,13 +1773,15 @@ function renderTeam(body, tm){
   const st = V.status, open = st === 'en_cours';
   $('who').dataset.h = '';
   $('who').innerHTML = `<span class="pill ${open?'run':st==='pause'||st==='fini'?'pause':'wait'}">${st==='attente'?'Pas commencé':esc(STATUS_TXT[st]||st)}</span>`
-    + `<span class="muted num">Manche ${Math.min(V.manche,MANCHES)}/${MANCHES} · ${mmss(st==='attente'?ROUND:roundLeft())}</span><button type="button" id="leaveBtn">Changer d'équipe</button>`;
+    + `<span class="muted num">Manche ${Math.min(V.manche,MANCHES())}/${MANCHES()} · ${mmss(st==="attente"?ROUND():roundLeft())}</span><button type="button" id="leaveBtn">Changer d'équipe</button>`;
   $('leaveBtn').onclick = () => { saveMyTeam(null); plBuilt = ''; renderPlayer(); };
 
   if (plBuilt !== 'team:' + tm.id){
     plBuilt = 'team:' + tm.id;
     body.innerHTML = `
       <div class="banner" id="pBanner"><div class="tag" id="pTag"></div><p id="pTxt"></p></div>
+      <section class="panel recap-card" id="pRecap" hidden></section>
+      <div class="mission" id="pMission" hidden></div>
       <section class="panel">
         <h2 id="pTeamName"></h2>
         <p class="code" id="pCode"></p>
@@ -1232,7 +1817,7 @@ function renderTeam(body, tm){
   }
 
   const ban = $('pBanner');
-  if (st === 'attente'){ ban.className = 'banner wait'; $('pTag').textContent = 'En attente'; $('pTxt').textContent = `Le prof n'a pas encore cliqué sur Commencer. ${MANCHES} manches de ${ROUND/60} minutes. Préparez votre stratégie !`; }
+  if (st === 'attente'){ ban.className = 'banner wait'; $('pTag').textContent = 'En attente'; $('pTxt').textContent = `Le prof n'a pas encore cliqué sur Commencer. ${MANCHES()} manche${MANCHES()>1?"s":""} de ${ROUND()/60} minutes. Préparez votre stratégie !`; }
   else if (st === 'fin_manche' || st === 'fini'){
     const r = V.results.find(x => x.manche === V.manche), top = r ? r.top : [];
     ban.className = 'banner wait'; $('pTag').textContent = st === 'fini' ? 'Partie terminée' : `Fin de la manche ${V.manche}`;
@@ -1241,14 +1826,18 @@ function renderTeam(body, tm){
   else if (st === 'pause'){ ban.className = 'banner wait'; $('pTag').textContent = 'Pause'; $('pTxt').textContent = 'Le prof a mis le marché en pause.'; }
   else { ban.className = 'banner'; $('pTag').textContent = 'Marché ouvert'; $('pTxt').textContent = 'Regardez le grand écran du prof : les annonces sont seulement là-bas !'; }
 
-  const val = teamValue(tm), g = (val/START_CASH-1)*100;
+  renderMission(tm); renderRecap(tm);
+  const val = teamValue(tm), g = (val/CASH()-1)*100;
   $('pTeamName').textContent = `${tm.name} · ${teamWho(tm)}`;
   $('pCode').innerHTML = `Code de l'équipe : <b class="num">${esc(myTeam.code)}</b> <span class="muted">— vos coéquipiers l'entrent pour jouer sur leur propre appareil.</span>`;
   $('pCash').textContent = money(tm.cash);
   $('pVal').textContent = money0(val);
   $('pGain').textContent = pct(g); $('pGain').className = 'v num ' + (g>=0?'up':'down');
   $('pShares').textContent = Object.values(tm.hold||{}).reduce((a,q) => a + (q>0?q:0), 0);
-  const items = Object.entries(tm.hold||{}).filter(([,q]) => q > 0).map(([k,q]) => `<span><b>${esc(k)}</b> × ${q} · ${money0(q*priceOf(k))}</span>`).join('');
+  // pour chaque action : combien elle a rapporté (ou coûté) depuis l'achat
+  const avg = tm.avg || {}, since = k => avg[k] ? (priceOf(k)/avg[k]-1)*100 : null;
+  const items = Object.entries(tm.hold||{}).filter(([,q]) => q > 0).map(([k,q]) => { const g2 = since(k);
+    return `<span><b>${esc(k)}</b> × ${q} · ${money0(q*priceOf(k))}${g2 == null ? '' : ` · <b class="${g2>=0?'up':'down'}">${pct(g2)}</b> depuis l'achat`}</span>`; }).join('');
   $('pHold').innerHTML = items || '<span class="muted" style="border:0;background:none;padding:0">Aucune action pour l\'instant.</span>';
   const pm = $('pMsg'); pm.innerHTML = plMsg ? `<span class="${plMsgOk?'up':'down'}">${esc(plMsg)}</span>` : (open ? '' : '<span class="muted">Les achats et ventes ouvrent quand le prof clique sur Commencer.</span>');
   const ords = (tm.orders||[]).map(o => `<li><span><b class="${o.d>0?'up':'down'}">${o.d>0?'Achat':'Vente'}</b> ${o.q} ${esc(o.s)}</span><span class="num">${money(o.p)} · manche ${o.m}</span></li>`).join('');
@@ -1261,10 +1850,55 @@ function renderTeam(body, tm){
     row.querySelector('.px').textContent = s.price.toFixed(2) + ' $';
     const c = row.querySelector('.ch'); c.textContent = pct(ch); c.className = 'num ch ' + (ch>=0?'up':'down');
     const own = (tm.hold||{})[s.sym] || 0, oe = row.querySelector('.own');
-    oe.textContent = own > 0 ? `Tu as ${own} action${own>1?'s':''} · ${money0(own*s.price)}` : 'Tu n\'as aucune action'; oe.classList.toggle('has', own > 0); const oq = row.querySelector('.ownq'); oq.textContent = 'Tu as ' + own; oq.classList.toggle('has', own > 0);
+    const g3 = own > 0 && avg[s.sym] ? (s.price/avg[s.sym]-1)*100 : null;
+    oe.textContent = own > 0 ? `Tu as ${own} action${own>1?'s':''} · ${money0(own*s.price)}${g3 == null ? '' : ` · ${pct(g3)} depuis l'achat`}` : 'Tu n\'as aucune action'; oe.classList.toggle('has', own > 0); const oq = row.querySelector('.ownq'); oq.textContent = 'Tu as ' + own; oq.classList.toggle('has', own > 0);
     drawSpark(row.querySelector('canvas'), s, 80);
     row.querySelectorAll('button').forEach(b => b.disabled = !open || busy);
   }
+}
+function renderMission(tm){
+  const el = $('pMission'), st = V.status, show = !!V.mission && (st === 'en_cours' || st === 'pause' || st === 'fin_manche');
+  el.hidden = !show; if (!show) return;
+  const ok = st === 'fin_manche' ? !!(tm.mis || {})[V.manche] : tm.rdone;
+  const h = `<b>${ok ? 'Mission réussie !' : `Mission de la manche ${V.manche}`}</b> ${esc(MISSIONS[V.mission] || '')}`
+    + `<br><span class="muted">Missions réussies : ${Object.keys(tm.mis||{}).length} / ${MANCHES()} · c'est facultatif, mais ça compte dans votre bilan.</span>`;
+  el.className = 'mission' + (ok ? ' ok' : '');
+  if (el.dataset.h !== h){ el.dataset.h = h; el.innerHTML = h; }
+}
+// Carrière de l'appareil : record, médailles collectionnées (gardées seulement sur cet appareil)
+function career(){ try { return Object.assign({games:0, best:null, medals:{}, seen:[]}, JSON.parse(lsGet('bdlc-carriere') || '{}')); } catch(e){ return {games:0, best:null, medals:{}, seen:[]}; } }
+function renderRecap(tm){
+  const el = $('pRecap'), R = tm.recap;
+  if (V.status !== 'fini' || !R){ el.hidden = true; return; }
+  // enregistre la partie une seule fois dans la carrière
+  const C = career(), key = (R.game || cGame) + ':' + tm.id;
+  let record = false, prevBest = C.best;
+  if (!C.seen.includes(key)){
+    C.seen = C.seen.concat([key]).slice(-50); C.games++;
+    if (C.best == null || R.g > C.best){ record = C.best != null; C.best = R.g; }
+    for (const k of R.medals) C.medals[k] = (C.medals[k]||0) + 1;
+    C.lastRecord = record; C.prevBest = prevBest;
+    lsSet('bdlc-carriere', JSON.stringify(C));
+  } else { record = !!C.lastRecord; prevBest = C.prevBest; }
+  const owned = Object.keys(MEDALS).filter(k => C.medals[k]), left = Object.keys(MEDALS).length - owned.length;
+  const nm = s => def(s) ? def(s).name : s;
+  const h = `<h2>Bilan de l'équipe « ${esc(tm.name)} »</h2>
+    <div class="big num ${R.g>=0?'up':'down'}">${money0(R.v)} · ${pct(R.g)}</div>
+    ${record ? `<p class="rec">Nouveau record pour cet appareil ! (avant : ${pct(prevBest)})</p>` : C.best != null && C.games > 1 ? `<p class="muted">Ton record sur cet appareil : ${pct(C.best)}</p>` : ''}
+    <p style="margin:10px 0 4px"><b>Vos médailles</b></p>
+    <div>${R.medals.map(k => medalHtml(k)).join('')}</div>
+    <ul>
+      ${R.medals.map(k => `<li>${esc(MEDALS[k] ? MEDALS[k][1] : '')}</li>`).join('')}
+      <li>${R.best ? `Meilleure action : <b>${esc(nm(R.best[0]))}</b>, vous a rapporté <span class="up">${money0(R.best[1])}</span>.` : 'Aucune action ne vous a rapporté d\'argent cette fois.'}</li>
+      <li>${R.worst ? `Pire décision : <b>${esc(nm(R.worst[0]))}</b>, vous a fait perdre <span class="down">${money0(-R.worst[1])}</span>.` : 'Aucune action ne vous a fait perdre d\'argent. Bravo !'}</li>
+      <li>${R.n} achat${R.n>1?'s':''} et vente${R.n>1?'s':''} · ${R.div} entreprise${R.div>1?'s':''} différente${R.div>1?'s':''} · missions réussies : ${Object.keys(tm.mis||{}).length} / ${MANCHES()}</li>
+      <li>Et si… ? L'action qui a le plus monté pendant la partie : <b>${esc(nm(R.top[0]))}</b> (${pct(R.top[1])}).</li>
+    </ul>
+    <div class="defi"><b>Ton défi pour la prochaine partie :</b> ${esc(R.defi)}</div>
+    <p style="margin:12px 0 4px"><b>Ta collection de médailles : ${owned.length} sur ${Object.keys(MEDALS).length}</b>${left ? ` <span class="muted">— encore ${left} à découvrir</span>` : ' <span class="up">— collection complète !</span>'}</p>
+    <div>${Object.keys(MEDALS).map(k => medalHtml(k, !C.medals[k])).join('')}</div>`;
+  el.hidden = false;
+  if (el.dataset.h !== h){ el.dataset.h = h; el.innerHTML = h; }
 }
 async function trade(sym, dir){
   if (!myTeam || busy) return;
@@ -1277,20 +1911,39 @@ async function trade(sym, dir){
 }
 
 /* ================= démarrage ================= */
+// Deux écrans du prof ouverts dans le même navigateur se battraient pour la même partie : on n'en garde qu'un.
+function hostLock(cb){
+  let bc; try { bc = new BroadcastChannel('bdlc-prof'); } catch(e){ return cb(true); }
+  let taken = false;
+  bc.onmessage = e => { if (e.data === 'qui') bc.postMessage('moi'); else if (e.data === 'moi') taken = true; };
+  bc.postMessage('qui');
+  setTimeout(() => { if (taken){ bc.close(); cb(false); } else cb(true); }, 500);
+}
 if (ROLE === 'host'){
-  hostLoad(); buildHost(); renderHost(); startEngine(); hostNet();
-  setInterval(() => { broadcast(); if (V.status !== 'en_cours') renderHost(); }, 1500);
-  setInterval(hostSave, 3000);
-  window.addEventListener('beforeunload', hostSave);
+  hostLock(ok => {
+    if (!ok){
+      document.body.innerHTML = '<div class="pl"><section class="panel" style="margin-top:40px"><h2>L\'écran du prof est déjà ouvert</h2><p class="note">Il est ouvert dans un autre onglet de ce navigateur. Utilise cet autre onglet, ou ferme-le puis recharge cette page.</p><button class="go" type="button" onclick="location.reload()">Recharger</button></section></div>';
+      return;
+    }
+    hostLoad(); buildHost(); renderHost(); startEngine(); hostNet();
+    window.addEventListener('beforeunload', () => { hostSave(); memPublish(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible'){ keepAwake(); renderHost(); } });
+  });
 } else {
   $('playerView').hidden = false;
   renderPlayer(); playerConnect();
-  // signale sa présence et repère si l'écran du prof ne répond plus
+  // signale sa présence, met à jour les messages d'aide et repère si l'écran du prof ne répond plus
   setInterval(() => {
     if (!cGame) return;
     sendUp({type:'ping'});
-    if (gotState && Date.now() - lastAlive > 20000){ gotState = false; cErr = 'L\'écran du prof ne répond plus. Reconnexion…'; renderPlayer(); connectBroker(0); }
-  }, 5000);
+    if (gotState && Date.now() - lastAlive > 20000){ gotState = false; connectAll(); cErr = 'L\'écran du prof ne répond plus. Reconnexion…'; renderPlayer(); }
+    else if (!gotState){ if (cErr.startsWith('L\'écran') && Date.now() - connectT0 > 8000) cErr = ''; renderPlayer(); }
+  }, 4000);
+  // en revenant sur l'onglet (téléphone mis en veille…), on se reconnecte tout de suite si besoin
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !cGame) return;
+    if ((gotState && Date.now() - lastAlive > 8000) || (!isConn() && Date.now() - connectT0 > 5000)) connectAll();
+  });
 }
 })();
 </script>
