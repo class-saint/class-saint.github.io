@@ -544,7 +544,7 @@ const GENERIC = {
        'Une célèbre investisseuse achète pour {n:1-9} milliards de dollars d\'actions {nom}. {suite}',
        '{nom} embauche {n:3-25} 000 personnes {en} pour suivre la demande. {suite}',
        'Un grand concurrent de {nom} fait faillite. Ses clients arrivent chez {nom}. {suite}',
-       '{nom} ouvre son premier siège {en}. {suite}',
+       '{nom} ouvre un grand bureau régional {en} pour conquérir de nouveaux clients. {suite}',
        'Un influenceur avec {n:20-90} millions d\'abonnés adore {prod}. Les ventes s\'envolent. {suite}'],
   neg:['Résultats décevants : les ventes de {nom} baissent de {n:5-25} % ce trimestre. {suite}',
        'Les ventes de {prod} chutent {en}. {suite}',
@@ -561,9 +561,12 @@ const pickOne = a => a[Math.floor(Math.random()*a.length)];
 function fillText(t, sym, pos, ctx){
   const fr = n => n.toLocaleString('fr-CA');
   const prod = () => ctx && ctx.prod ? ctx.prod : pickOne(PROD[sym] || ['ses produits']);
+  // gros montants (des milliards) : seulement avec un grand pays, sinon ce n'est pas réaliste
+  if (!(ctx && ctx.a) && /milliard|guerre commerciale|taxes à l'importation/.test(t) && /\{(en|de|pays|Pays)\}/.test(t)) ctx = Object.assign({}, ctx, {a:pickBig(), b:pickBig()});
   return fillPays(t.replace(/\{nom\}/g, NOM[sym] || '').replace(/\{prod\}/g, prod).replace(/\{rival\}/g, RIVAL[sym] || 'un concurrent')
+    .replace(/\{cible\}/g, ctx && ctx.cible || 'une autre entreprise')
     .replace(/\{n:(\d+)-(\d+)\}/g, (m,a,b) => fr(+a + Math.floor(Math.random()*(+b - +a + 1))))
-    .replace(/\{suite\}/g, () => pickOne(SUITE[pos ? 'pos' : 'neg'])), ctx && ctx.a, ctx && ctx.b)
+    .replace(/\{suite\}/g, () => freshSuite(SUITE[pos ? 'pos' : 'neg'])), ctx && ctx.a, ctx && ctx.b)
     .replace(/\bde le /g, 'du ').replace(/\bde les /g, 'des ').replace(/ à le /g, ' au ').replace(/ à les /g, ' aux ')
     .replace(/^./, c => c.toUpperCase());
 }
@@ -572,9 +575,17 @@ const SUITE_M = {pos:['Les investisseurs sont de bonne humeur.','Les indices bou
   neg:['Les investisseurs sont nerveux.','Les indices boursiers reculent partout dans le monde.','Les experts conseillent d\'être prudent.']};
 function dress(tpl, txt, pos, sym){
   const su = sym ? SUITE : SUITE_M;
-  if (!tpl.includes('{suite}') && Math.random() < 0.7) txt += ' ' + pickOne(su[pos ? 'pos' : 'neg']);
+  if (!tpl.includes('{suite}') && Math.random() < 0.7) txt += ' ' + freshSuite(su[pos ? 'pos' : 'neg']);
   return txt;
 }
+// une phrase de conséquence déjà utilisée dans cette partie ne revient pas
+const freshSuite = arr => { const f = arr.filter(x => !V.news.some(n => (n.text || '').includes(x))); return pickOne(f.length ? f : arr); };
+// les grands pays, pour les annonces avec des milliards de dollars
+const BIG_PAYS = ['la Chine','le Japon','l\'Allemagne','le Royaume-Uni','la France','l\'Inde','le Canada','la Corée du Sud','l\'Arabie saoudite','les Émirats arabes unis','l\'Italie','le Brésil','l\'Australie','l\'Espagne'];
+const pickBig = () => { const ok = PAYS.filter(p => BIG_PAYS.includes(p[0])), fresh = ok.filter(p => !recentPays.includes(p[0])), p = pickOne(fresh.length ? fresh : ok);
+  recentPays.push(p[0]); if (recentPays.length > 15) recentPays.shift(); return p; };
+// entreprises inventées que l'on peut racheter (feuilleton « rachat »)
+const CIBLES = ['Altavia','Nordelle','Solarys','Kestrel Média','Vireo Studios','Orbéa','Talisma','Lumio','Zéphyra','Opaline Tech','Myriade','Brévan','Quantia','Selvane'];
 // Choisit un modèle peu utilisé, le remplit, et recommence si la phrase a déjà été vue dans une partie précédente.
 function uniqueNews(templates, sym, pos){
   let best = null;
@@ -604,14 +615,17 @@ const marketClock = () => {
   const f = Math.min(1, Math.max(0, (V.t - V.roundStart) / ROUND())), m = 570 + Math.round(f*390); // 9 h 30 → 16 h 00
   return `Jour ${V.manche} · ${Math.floor(m/60)} h ${String(m%60).padStart(2,'0')}`;
 };
-const mkNews = (o) => Object.assign({t:V.t, clk:marketClock(), src:pickOne(SOURCES)}, o);
-const newCtx = sym => ({a:pickPays(), b:pickPays(), prod:pickOne(PROD[sym] || ['ses produits'])});
+// on garde la manche et le temps qui reste : la même chose que le gros chrono de l'écran
+const mkNews = (o) => Object.assign({t:V.t, m:V.manche, left:roundLeft(), src:pickOne(SOURCES)}, o);
+const newsWhen = n => n.m ? `Manche ${n.m} · reste ${mmss(n.left)}` : mmss(n.t);
+const newCtx = (sym, big) => ({a:big ? pickBig() : pickPays(), b:pickPays(), prod:pickOne(PROD[sym] || ['ses produits']), cible:pickOne(CIBLES)});
 
 // --- Résultats trimestriels : on compare toujours aux attentes des experts ---
 const AVENIR_DUR = ['les clients dépensent moins','le prix des matières premières monte','le dollar américain est trop fort','un nouveau concurrent arrive sur le marché','les usines tournent moins vite'];
 const CAUSE_RATE = ['Les ventes de {prod} ont été plus faibles que prévu.','Les coûts de fabrication ont beaucoup augmenté.','Les ventes {en} ont reculé.','L\'entreprise a dépensé beaucoup pour se préparer à l\'avenir.'];
 function newsEarnings(d){
-  const n = d.name, [v0,p0] = FIN[d.sym], expV = v0*rand(.95,1.08), expP = p0*rand(.9,1.1), r = Math.random();
+  const n = d.name, [v0,p0] = FIN[d.sym], expV = v0*rand(.95,1.08), expP = p0*rand(.9,1.1);
+  const r = wantPos() ? (Math.random() < .75 ? rand(0,.4) : rand(.85,1)) : rand(.4,.85);
   let o;
   if (r < .4){
     const s = rand(.06,.25), p = expP*(1+s);
@@ -641,7 +655,7 @@ function newsEarnings(d){
 const RAISON_ANA = {pos:['Selon l\'analyste, les ventes de {prod} vont dépasser les prévisions.','L\'analyste trouve que l\'action n\'est pas chère pour une entreprise de cette qualité.','L\'analyste pense que les profits vont grimper l\'an prochain.'],
   neg:['Selon l\'analyste, l\'action est devenue trop chère.','L\'analyste s\'inquiète de la concurrence de {rival}.','L\'analyste pense que les ventes de {prod} vont ralentir.']};
 function newsAnalyst(d){
-  const n = d.name, p = priceOf(d.sym), up = Math.random() < .6, bank = cap(pickOne(BANQUES));
+  const n = d.name, p = priceOf(d.sym), up = wantPos(), bank = cap(pickOne(BANQUES));
   const target = Math.round(p*(up ? rand(1.12,1.3) : rand(.78,.92)));
   const from = up ? pickOne(['« Conserver »','« Vendre »']) : pickOne(['« Acheter »','« Conserver »']);
   const to = up ? '« Acheter »' : from === '« Acheter »' ? '« Conserver »' : '« Vendre »';
@@ -653,7 +667,7 @@ function newsAnalyst(d){
 }
 // --- Dirigeants qui achètent ou vendent leurs propres actions ---
 function newsInsider(d){
-  const n = d.name, up = Math.random() < .6, k = Math.round(rand(up?2:10, up?15:80));
+  const n = d.name, up = wantPos(), k = Math.round(rand(up?2:10, up?15:80));
   return up
     ? {pos:true, imp:rand(.03,.06), title:`Le patron de ${n} achète ses propres actions`,
        text:`Le patron de ${n} vient d'acheter pour ${k} millions de dollars d'actions de sa propre entreprise, avec son argent personnel.`,
@@ -668,9 +682,9 @@ function newsInsider(d){
 const RIVAL_NEWS = {pos:['{rival} rappelle des millions de produits à cause d\'un défaut.','{rival} annonce des résultats catastrophiques et ferme des usines.','Une grève paralyse {rival} pendant deux semaines.'],
   neg:['{rival} lance un produit moins cher et plus moderne que ceux de {nom}.','{rival} baisse fortement ses prix pour attirer les clients de {nom}.','{rival} signe le grand contrat que {nom} voulait {en}.']};
 function newsRival(d){
-  const n = d.name, up = Math.random() < .55, r = cap(RIVAL[d.sym]);
+  const n = d.name, up = wantPos(), rv = RIVAL[d.sym], r = cap(rv);
   return up
-    ? {pos:true, imp:rand(.04,.08), title:`Gros problèmes chez ${r}, concurrent de ${n}`,
+    ? {pos:true, imp:rand(.04,.08), title:`Gros problèmes chez ${rv}, concurrent de ${n}`,
        text:`${fillText(pickOne(RIVAL_NEWS.pos), d.sym, true)} Ses clients pourraient se tourner vers ${n}.`,
        why:'Quand un concurrent a des problèmes, ses clients peuvent venir chez toi. C\'est bon pour l\'action.'}
     : {pos:false, imp:-rand(.04,.08), title:`${r} s'attaque à ${n}`,
@@ -687,7 +701,8 @@ const RUMEURS = [
   {pos:false, r:'Les autorités {de} enquêteraient en secret sur {nom}.', y:'Confirmé : {pays} ouvre officiellement une enquête sur {nom}.', no:'Les autorités {de} démentent : il n\'y a aucune enquête sur {nom}.'},
   {pos:false, r:'{nom} aurait un gros problème de qualité avec {prod}, selon un site spécialisé.', y:'{nom} confirme le problème avec {prod} et va rembourser des milliers de clients.', no:'{nom} dément : des tests indépendants montrent qu\'il n\'y a aucun problème avec {prod}.'}];
 function newsRumor(d){
-  const i = Math.floor(Math.random()*RUMEURS.length), R = RUMEURS[i], ctx = newCtx(d.sym), imp = (R.pos ? 1 : -1)*rand(.05,.09);
+  const want = wantPos(), ids = RUMEURS.map((x, j) => j).filter(j => RUMEURS[j].pos === want), i = pickOne(ids), R = RUMEURS[i];
+  const ctx = newCtx(d.sym, /milliard/.test(R.r + R.y)), imp = (R.pos ? 1 : -1)*rand(.05,.09);
   V.pend = {kind:'rumor', sym:d.sym, i, ctx, imp, delay:Math.round(rand(50,75))};
   return {kind:'rumor', pos:R.pos, imp, title:`Rumeur sur ${d.name}`,
     text:fillText(R.r, d.sym, R.pos, ctx) + ' Rien n\'est confirmé pour l\'instant.',
@@ -850,7 +865,7 @@ const newsTag = n => {
   if (n.sym === 'MARCHÉ') return n.pos ? 'Plusieurs actions vont monter' : 'Plusieurs actions vont baisser';
   return `${nm} (${n.sym}) va ${dir}`;
 };
-const newsSub = n => [n.src, n.clk,
+const newsSub = n => [n.src,
   n.kind === 'teaser' ? '' : n.sym === 'MARCHÉ' ? 'Actions touchées : ' + newsSyms(n).map(s => def(s).name).join(', ') : `${def(n.sym).name} · ${def(n.sym).sector}`
 ].filter(Boolean).join(' · ');
 const newsHtml = n => (n.title ? `${esc(n.title)}<span class="body">${esc(n.text)}</span>` : esc(n.text))
@@ -955,8 +970,14 @@ async function keepAwake(){
 // avancement de toute la partie (0 au début, 1 à la fin) et intensité : plus la partie avance, plus le marché s'agite
 const progress = () => Math.min(1, ((V.manche-1)*ROUND() + (V.t - V.roundStart)) / (MANCHES()*ROUND()));
 const intensity = () => MANCHES() <= 1 ? .9 + .4*progress() : .85 + .5*(V.manche-1)/(MANCHES()-1);
+// les 3 épisodes du feuilleton : bien espacés, et le dernier arrive au moins 50 secondes avant le coup de théâtre
 const ARC_AT = [.12, .5, .84];
-const arcDue = () => V.arc && V.arc.step < 3 && progress() >= ARC_AT[V.arc.step] && roundLeft() > 40;
+const arcAt = k => {
+  const tot = MANCHES()*ROUND(), e3 = Math.min(ARC_AT[2]*tot, tot - 95 - 50), e2 = Math.min(ARC_AT[1]*tot, e3 - 60);
+  return [Math.min(ARC_AT[0]*tot, e2 - 50), e2, e3][k];
+};
+const arcDue = () => V.arc && V.arc.step < 3 && progress()*MANCHES()*ROUND() >= arcAt(V.arc.step) && roundLeft() > 40
+  && !(V.manche === MANCHES() && !V.finale && roundLeft() < 125);
 const lastNewsT = () => V.news[0] ? V.news[0].t : -999;
 
 function tick(){
@@ -973,9 +994,15 @@ function tick(){
   }
   V.nextNews--;
   const left = roundLeft();
-  if (V.manche === MANCHES() && !V.finale && left <= 95 && left > 30 && !V.pend) makeNews('finale');
+  // coup de théâtre : vers 1 min 35 de la fin, toujours au moins 20 secondes après l'annonce d'avant
+  const finWin = V.manche === MANCHES() && !V.finale && left <= 115 && left > 25;
+  if (finWin && left <= 95 && (V.t - lastNewsT() >= 20 || left <= 45)) makeNews('finale');
   else if (arcDue() && !V.pend && V.t - lastNewsT() > 20) makeNews('arc');
-  else if (V.nextNews <= 0){ if (left > 30 || V.pend) makeNews(); else V.nextNews = 999; }
+  else if (V.nextNews <= 0){
+    if (finWin) V.nextNews = 5;            // on laisse la place au coup de théâtre
+    else if (left > 30 || V.pend){ if (V.t - lastNewsT() >= 15) makeNews(); else V.nextNews = 15 - (V.t - lastNewsT()); }
+    else V.nextNews = 999;
+  }
   if (left <= 0) endRound();
   renderHost();
 }
@@ -1113,11 +1140,11 @@ const ARCS = [
     {ok:{pos:true, t:'Verdict : {nom} gagne son procès !', x:'Le tribunal {de} donne raison à {nom}. Aucune amende ne sera payée.', w:'L\'incertitude disparaît : l\'action remonte souvent fort après un verdict favorable.'},
      no:{pos:false, t:'Verdict : {nom} perd son procès', x:'Le tribunal {de} condamne {nom} à payer {n:3-15} milliards de dollars d\'amende.', w:'Une grosse amende, c\'est de l\'argent en moins pour l\'entreprise et pour ceux qui ont ses actions.'}}]},
   {id:'rachat', s:[
-    {pos:false, t:'{nom} veut racheter une entreprise {de}', x:'{nom} propose {n:5-30} milliards de dollars pour racheter une entreprise {de}. C\'est le plus gros achat de son histoire.', w:'Souvent, l\'action de l\'acheteur baisse un peu : les investisseurs se demandent s\'il paie trop cher.'},
-    {ok:{pos:true, t:'Les autorités disent oui au rachat de {nom}', x:'{Pays} autorise {nom} à racheter l\'entreprise. Les deux équipes commencent à travailler ensemble.', w:'Le projet avance : les investisseurs voient enfin les avantages.'},
-     no:{pos:false, t:'Rachat de {nom} : les autorités disent non… pour l\'instant', x:'{Pays} demande de gros changements avant d\'autoriser le rachat. Le projet est retardé de plusieurs mois.', w:'Les retards coûtent cher et rendent le projet incertain.'}},
-    {ok:{pos:true, t:'Le grand rachat de {nom} est un succès', x:'Grâce au rachat, {nom} économise {n:1-5} milliards de dollars par an et vend ses produits dans {n:20-60} nouveaux pays.', w:'Un rachat réussi fait grossir les profits : l\'action monte.'},
-     no:{pos:false, t:'Le rachat tourne mal pour {nom}', x:'Les deux entreprises n\'arrivent pas à travailler ensemble. Des clients partent et {nom} doit faire de grosses dépenses imprévues.', w:'Un rachat raté coûte très cher : les profits baissent.'}}]},
+    {pos:false, t:'{nom} veut racheter {cible}', x:'{nom} propose {n:5-30} milliards de dollars pour racheter {cible}, une grande entreprise {de}. C\'est l\'un des plus gros achats de son histoire.', w:'Souvent, l\'action de l\'acheteur baisse un peu : les investisseurs se demandent s\'il paie trop cher.'},
+    {ok:{pos:true, t:'Feu vert : {nom} peut racheter {cible}', x:'Les autorités {de} disent oui au rachat de {cible} par {nom}. Les deux entreprises commencent à travailler ensemble.', w:'Le projet avance : les investisseurs voient enfin les avantages.'},
+     no:{pos:false, t:'Rachat de {cible} : les autorités disent non… pour l\'instant', x:'Les autorités {de} demandent de gros changements avant de laisser {nom} racheter {cible}. Le projet est retardé de plusieurs mois.', w:'Les retards coûtent cher et rendent le projet incertain.'}},
+    {ok:{pos:true, t:'Le rachat de {cible} est un succès pour {nom}', x:'Grâce à {cible}, {nom} économise {n:1-5} milliards de dollars par an et vend ses produits dans {n:20-60} nouveaux pays.', w:'Un rachat réussi fait grossir les profits : l\'action monte.'},
+     no:{pos:false, t:'Le rachat de {cible} tourne mal pour {nom}', x:'{nom} et {cible} n\'arrivent pas à travailler ensemble. Des clients partent et {nom} doit faire de grosses dépenses imprévues.', w:'Un rachat raté coûte très cher : les profits baissent.'}}]},
   {id:'usine', only:['AAPL','TSLA','BA','NKE','NTDOY'], s:[
     {pos:false, t:'Incendie dans une usine de {nom} {en}', x:'Un incendie a détruit une partie d\'une grande usine de {nom}. Personne n\'est blessé, mais la production de {prod} est arrêtée.', w:'Une usine arrêtée, c\'est moins de produits à vendre pendant un moment.'},
     {ok:{pos:true, t:'L\'usine de {nom} redémarre plus vite que prévu', x:'Les équipes ont travaillé jour et nuit : la production de {prod} reprend déjà.', w:'Le problème coûtera moins cher que prévu : bonne nouvelle pour l\'action.'},
@@ -1135,13 +1162,13 @@ function pickArc(){
   ARCS.forEach((a, ai) => DEFS.forEach(d => { if (!a.only || a.only.includes(d.sym)) opts.push([ai, d.sym]); }));
   const fresh = opts.filter(([ai, s]) => !memHas('arc', ARCS[ai].id + ':' + s)), [ai, sym] = pickOne(fresh.length ? fresh : opts);
   memAdd('arc', ARCS[ai].id + ':' + sym);
-  V.arc = {i:ai, sym, step:0, ok:null, ctx:newCtx(sym)};
+  V.arc = {i:ai, sym, step:0, ok:null, ctx:newCtx(sym, ['proces','rachat'].includes(ARCS[ai].id))};
 }
 function arcStep(){
   const A = V.arc, R = ARCS[A.i] || ARCS[0], k = A.step;
   let S;
   if (k === 0) S = R.s[0];
-  else if (k === 1){ A.ok = Math.random() < .55; S = A.ok ? R.s[1].ok : R.s[1].no; }
+  else if (k === 1){ A.ok = wantPos(); S = A.ok ? R.s[1].ok : R.s[1].no; }
   else S = (Math.random() < .8 ? A.ok : !A.ok) ? R.s[2].ok : R.s[2].no;   // 1 fois sur 5 : retournement de situation !
   A.step++;
   const mag = [rand(.05,.08), rand(.07,.12), rand(.11,.2)][k];
@@ -1157,11 +1184,33 @@ const FINALES = [
   {pos:false, t:'Cyberattaque géante chez {nom}', x:'Tous les systèmes informatiques de {nom} sont bloqués {en}, quelques minutes avant la fermeture de la bourse.', w:'Une attaque informatique coûte cher et fait perdre la confiance des clients.'}];
 function newsFinale(){
   V.finale = true;
-  const d = pickOne(DEFS.filter(x => !V.arc || x.sym !== V.arc.sym)), F = pickOne(FINALES), ctx = newCtx(d.sym);
+  const cands = DEFS.filter(x => !V.arc || x.sym !== V.arc.sym), min = Math.min(...cands.map(x => newsCount(x.sym))), d = pickOne(cands.filter(x => newsCount(x.sym) === min));
+  const want = wantPos(), F = pickOne(FINALES.filter(x => x.pos === want)), ctx = newCtx(d.sym);
   return {kind:'finale', sym:d.sym, syms:[d.sym], pos:F.pos, imp:(F.pos ? 1 : -1)*rand(.14,.22),
     title:'Coup de théâtre : ' + (ft => F.t[0] === '{' ? ft : ft.charAt(0).toLowerCase() + ft.slice(1))(fillText(F.t, d.sym, F.pos, ctx)), text:fillText(F.x, d.sym, F.pos, ctx), why:F.w, src:pickOne(SOURCES)};
 }
 
+// --- Équilibre : assez de mauvaises nouvelles (et de bonnes) dans chaque manche, pas de longues séries ---
+const dirNews = () => V.news.filter(n => n.kind !== 'teaser' && n.kind !== 'open');
+function wantPos(){
+  const L = dirNews(), r = L.filter(n => n.t >= V.roundStart), good = r.filter(n => n.pos).length, bad = r.length - good;
+  let p = .55;
+  if (L.length >= 2 && L[0].pos && L[1].pos) p = .25;          // 2 bonnes de suite → plutôt une mauvaise
+  else if (L.length >= 2 && !L[0].pos && !L[1].pos) p = .75;   // 2 mauvaises de suite → plutôt une bonne
+  if (L.length >= 3 && L[0].pos === L[1].pos && L[1].pos === L[2].pos) p = L[0].pos ? .05 : .95;
+  const done = (V.t - V.roundStart) / ROUND();
+  if (done > .4 && bad < 2) p = Math.min(p, .2);                 // au moins 2 mauvaises nouvelles par manche
+  if (done > .4 && good < 2) p = Math.max(p, .8);
+  return Math.random() < p;
+}
+// --- Variété : chaque entreprise a ses annonces, aucune n'en a trop (l'entreprise du feuilleton a déjà les siennes) ---
+const newsCount = sym => V.news.filter(n => n.sym === sym).length;
+function pickCompany(){
+  let pool = DEFS.filter(x => x.sym !== lastNewsSym && (!V.arc || x.sym !== V.arc.sym));
+  const ok = pool.filter(x => newsCount(x.sym) < 3); if (ok.length) pool = ok;
+  const min = Math.min(...pool.map(x => newsCount(x.sym))), least = pool.filter(x => newsCount(x.sym) === min);
+  return pickOne(min === 0 || Math.random() < .8 ? least : pool);   // une entreprise sans annonce passe toujours en premier
+}
 function makeNews(force){
   let o;
   if (force === 'finale') o = newsFinale();
@@ -1171,19 +1220,21 @@ function makeNews(force){
     o = P.kind === 'rumor' ? Object.assign({kind:'suite', sym:P.sym, syms:[P.sym]}, rumorFollow(P)) : Object.assign({kind:'macro'}, macroFollow(P));
   } else {
     const late = roundLeft() < 110, early = V.manche === 1 && MANCHES() > 1;
-    let kind = weighted([['company',30],['earnings',16],['analyst',12],['market',10],['insider',6],['rival',7],['rumor', late || early ? 0 : 10],['teaser', late ? 0 : 8]]);
+    // pas de rumeur ni de « dans une minute » juste avant le coup de théâtre : leur suite le bloquerait
+    const nearFin = V.manche === MANCHES() && !V.finale && roundLeft() < 200;
+    let kind = weighted([['company',30],['earnings',16],['analyst',12],['market',10],['insider',6],['rival',7],['rumor', late || early || nearFin ? 0 : 10],['teaser', late || nearFin ? 0 : 8]]);
     if (kind === 'market'){
-      const fresh = MARKET_NEWS.filter(x => !usedTpl.includes(x.text)), m = pickOne(fresh.length ? fresh : MARKET_NEWS);
+      const want = wantPos(), dir = MARKET_NEWS.filter(x => x.pos === want), fresh = dir.filter(x => !usedTpl.includes(x.text)), m = pickOne(fresh.length ? fresh : dir);
       o = {kind, sym:'MARCHÉ', syms:m.syms === 'ALL' ? ALL() : m.syms, pos:m.pos, imp:m.pos ? rand(.05,.09) : -rand(.04,.08), text:uniqueNews([m.text], null, m.pos)};
       lastNewsSym = null;
     } else if (kind === 'teaser'){ o = newsTeaser(); lastNewsSym = null; }
     else {
-      const pool = DEFS.filter(x => x.sym !== lastNewsSym), d = pickOne(pool);
+      const d = pickCompany();
       lastNewsSym = d.sym;
       // une entreprise publique ses résultats une fois par trimestre : pas deux fois de suite dans la même partie
       if (kind === 'earnings' && V.news.some(x => x.kind === 'earnings' && x.sym === d.sym)) kind = 'company';
       if (kind === 'company'){
-        const pos = Math.random() < .62, k = pos ? 'pos' : 'neg';
+        const pos = wantPos(), k = pos ? 'pos' : 'neg';
         o = {pos, imp:pos ? rand(.08,.18) : -rand(.07,.14), text:uniqueNews(NEWS[d.sym][k].concat(GENERIC[k]), d.sym, pos)};
       } else o = ({earnings:newsEarnings, analyst:newsAnalyst, insider:newsInsider, rival:newsRival, rumor:newsRumor})[kind](d);
       o.kind = o.kind || kind; o.sym = d.sym; o.syms = [d.sym];
@@ -1491,7 +1542,7 @@ function renderHost(){
   renderBoard(); renderFlash(); renderVictory();
 
   const nl = $('newsList');
-  const nh = V.news.length ? V.news.map(n => `<li class="${n.pos||n.kind==='teaser'?'':'neg'}"><time>${mmss(n.t)}</time><b>${esc(n.sym)}</b> ${n.title ? `<b>${esc(n.title)}</b> — ` : ''}${esc(n.text)}${n.src || n.clk ? `<span class="src">${esc([n.src, n.clk].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('') : '<li class="empty" style="border:0;padding:0">Aucune annonce pour l\'instant.</li>';
+  const nh = V.news.length ? V.news.map(n => `<li class="${n.pos||n.kind==='teaser'?'':'neg'}"><time>${esc(newsWhen(n))}</time><b>${esc(n.sym)}</b> ${n.title ? `<b>${esc(n.title)}</b> — ` : ''}${esc(n.text)}${n.src ? `<span class="src">${esc(n.src)}</span>` : ''}</li>`).join('') : '<li class="empty" style="border:0;padding:0">Aucune annonce pour l\'instant.</li>';
   // réglages, mission de la manche, bilans
   const lock = st !== 'attente';
   ['cfgCash','cfgMan','cfgRound'].forEach(id => { $(id).disabled = lock; });
@@ -1851,7 +1902,7 @@ function renderTeam(body, tm){
   const items = Object.entries(tm.hold||{}).filter(([,q]) => q > 0).map(([k,q]) => { const g2 = since(k);
     return `<span><b>${esc(k)}</b> × ${q} · ${money0(q*priceOf(k))}${g2 == null ? '' : ` · <b class="${g2>=0?'up':'down'}">${pct(g2)}</b> depuis l'achat`}</span>`; }).join('');
   $('pHold').innerHTML = items || '<span class="muted" style="border:0;background:none;padding:0">Aucune action pour l\'instant.</span>';
-  const pm = $('pMsg'); pm.innerHTML = plMsg ? `<span class="${plMsgOk?'up':'down'}">${esc(plMsg)}</span>` : (open ? '' : '<span class="muted">Les achats et ventes ouvrent quand le prof clique sur Commencer.</span>');
+  const pm = $('pMsg'); pm.innerHTML = plMsg ? `<span class="${plMsgOk?'up':'down'}">${esc(plMsg)}</span>` : (open ? '' : `<span class="muted">${st === 'fini' ? 'La partie est terminée. Bravo ! Regardez votre bilan plus haut.' : st === 'fin_manche' ? 'Fin de la manche. Les achats et ventes reprennent quand le prof lance la manche suivante.' : st === 'pause' ? 'Le marché est en pause. Attendez que le prof relance la partie.' : 'Les achats et ventes ouvrent quand le prof clique sur Commencer.'}</span>`);
   const ords = (tm.orders||[]).map(o => `<li><span><b class="${o.d>0?'up':'down'}">${o.d>0?'Achat':'Vente'}</b> ${o.q} ${esc(o.s)}</span><span class="num">${money(o.p)} · manche ${o.m}</span></li>`).join('');
   const oh = ords || '<li class="empty" style="border:0">Aucun ordre pour l\'instant.</li>';
   if ($('pOrders').dataset.h !== oh){ $('pOrders').dataset.h = oh; $('pOrders').innerHTML = oh; }
