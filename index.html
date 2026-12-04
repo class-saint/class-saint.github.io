@@ -357,6 +357,7 @@ const PAYS = [
   ['la Grèce','en Grèce','de la Grèce'],['le Cameroun','au Cameroun','du Cameroun'],['la Tunisie','en Tunisie','de la Tunisie'],
   ['l\'Algérie','en Algérie','de l\'Algérie'],['le Danemark','au Danemark','du Danemark'],['la Finlande','en Finlande','de la Finlande'],
   ['la Malaisie','en Malaisie','de la Malaisie'],['le Qatar','au Qatar','du Qatar'],['Haïti','en Haïti','d\'Haïti'],['l\'Éthiopie','en Éthiopie','de l\'Éthiopie']];
+for (const p of PAYS) p[2] = p[2].replace(/^de l'/, 'd\'').replace(/^de la /, 'de ');
 // Annonces inspirées de vrais événements de la bourse : résultats trimestriels, contrats, rappels, amendes, grèves, lancements…
 // {en} = « au Japon », {de} = « du Japon », {pays} = « le Japon », {Pays} = « Le Japon »
 const NEWS = {
@@ -535,7 +536,7 @@ const SUITE = {
        'L\'entreprise s\'excuse, mais le mal est fait.']};
 // Modèles valables pour toutes les entreprises ({nom}, {prod}, {n:a-b} = nombre au hasard)
 const GENERIC = {
-  pos:['Résultats trimestriels : {nom} a gagné {n:4-40} milliards de dollars en 3 mois, plus que prévu. {suite}',
+  pos:['Résultats trimestriels : les profits de {nom} sont bien meilleurs que prévu. {suite}',
        'Les ventes de {prod} ont augmenté de {n:15-60} % {en}. {suite}',
        '{nom} signe un contrat de {n:2-30} milliards de dollars avec {pays}. {suite}',
        'Nouveau record : jamais {nom} n\'avait autant vendu {en}. {suite}',
@@ -614,7 +615,7 @@ function newsEarnings(d){
   let o;
   if (r < .4){
     const s = rand(.06,.25), p = expP*(1+s);
-    o = {pos:true, imp:.06 + s*.5, title:`${n} bat les attentes des experts`,
+    o = {pos:true, imp:.06 + s*.5, title:pickOne([`${n} bat les attentes des experts`, `${n} fait mieux que prévu`, `Bonne surprise dans les comptes de ${n}`, `Trimestre solide pour ${n}`]),
       text:`Profit du trimestre : ${G(p)}. Les experts attendaient ${G(expP)}. Ventes : ${G(expV*(1+s/3))}. ${n} prévoit aussi un très bon prochain trimestre.`,
       why:'En bourse, ce qui compte, c\'est la surprise. Faire mieux que prévu fait monter l\'action.'};
   } else if (r < .6){
@@ -1056,7 +1057,7 @@ function fillPays(t, a, b){
 // le prix bouge petit à petit pendant 40 secondes : les équipes ont le temps de réagir
 const boost = (sym, impact) => { boosts[sym] = {n:40, per:Math.pow(1+impact, 1/40) - 1}; };
 // « de Amazon » → « d'Amazon », « que Apple » → « qu'Apple »
-const elide = t => t.replace(/\b([Dd])e ([AEIOUÉaeiouéy])/g, "$1'$2").replace(/\b([Qq])ue ([AEIOUÉ])/g, "$1u'$2");
+const elide = t => t.replace(/\b([Dd])e Le /g, '$1u ').replace(/\b([Dd])e Les /g, '$1es ').replace(/\b([Dd])e les (films|séries|parcs|jeux)/g, '$1es $2').replace(/\b([Àà]) Le /g, (m, a) => (a === 'À' ? 'Au ' : 'au ')).replace(/\b([Dd])e ([AEIOUÉaeiouéy])/g, "$1'$2").replace(/\b([Qq])ue ([AEIOUÉ])/g, "$1u'$2");
 function weighted(list){ const tot = list.reduce((a,x) => a + x[1], 0); let r = Math.random()*tot; for (const [k,w] of list){ if ((r -= w) < 0) return k; } return list[0][0]; }
 function nextGap(){ const base = Math.max(45, ROUND()/7) / intensity(); return Math.round(rand(base*.8, base*1.2)); }
 
@@ -1092,7 +1093,7 @@ function newsOpening(){
   if (O.pays){ const ok = PAYS.filter(p => O.pays.includes(p[0])); if (ok.length) ctx.a = pickOne(ok); }
   for (const [k,v] of Object.entries(O.imps)) for (const s of (k === 'ALL' ? ALL() : [k])) imps[s] = v;
   const syms = Object.keys(imps), sum = Object.values(imps).reduce((a,b) => a+b, 0);
-  const hero = V.arc ? ` Cette semaine, tous les regards seront tournés vers ${def(V.arc.sym).name}.` : '';
+  const hero = V.arc ? ` En coulisses, on parle beaucoup de ${def(V.arc.sym).name} : une grosse nouvelle se prépare.` : '';
   return {kind:'open', sym:'MARCHÉ', syms:syms.length ? syms : ALL(), pos:sum >= 0, imps, title:'Ouverture des marchés',
     text:fillText(O.t, null, true, ctx) + hero,
     why:'Au début, l\'humeur du marché donne une première idée… mais tout peut changer très vite. Restez attentifs !', src:pickOne(SOURCES)};
@@ -1170,7 +1171,7 @@ function makeNews(force){
     o = P.kind === 'rumor' ? Object.assign({kind:'suite', sym:P.sym, syms:[P.sym]}, rumorFollow(P)) : Object.assign({kind:'macro'}, macroFollow(P));
   } else {
     const late = roundLeft() < 110, early = V.manche === 1 && MANCHES() > 1;
-    const kind = weighted([['company',30],['earnings',16],['analyst',12],['market',10],['insider',6],['rival',7],['rumor', late || early ? 0 : 10],['teaser', late ? 0 : 8]]);
+    let kind = weighted([['company',30],['earnings',16],['analyst',12],['market',10],['insider',6],['rival',7],['rumor', late || early ? 0 : 10],['teaser', late ? 0 : 8]]);
     if (kind === 'market'){
       const fresh = MARKET_NEWS.filter(x => !usedTpl.includes(x.text)), m = pickOne(fresh.length ? fresh : MARKET_NEWS);
       o = {kind, sym:'MARCHÉ', syms:m.syms === 'ALL' ? ALL() : m.syms, pos:m.pos, imp:m.pos ? rand(.05,.09) : -rand(.04,.08), text:uniqueNews([m.text], null, m.pos)};
@@ -1179,6 +1180,8 @@ function makeNews(force){
     else {
       const pool = DEFS.filter(x => x.sym !== lastNewsSym), d = pickOne(pool);
       lastNewsSym = d.sym;
+      // une entreprise publique ses résultats une fois par trimestre : pas deux fois de suite dans la même partie
+      if (kind === 'earnings' && V.news.some(x => x.kind === 'earnings' && x.sym === d.sym)) kind = 'company';
       if (kind === 'company'){
         const pos = Math.random() < .62, k = pos ? 'pos' : 'neg';
         o = {pos, imp:pos ? rand(.08,.18) : -rand(.07,.14), text:uniqueNews(NEWS[d.sym][k].concat(GENERIC[k]), d.sym, pos)};
@@ -1259,11 +1262,11 @@ const MISSIONS = {
   sellwin:'Vendez une action plus cher que le prix auquel vous l\'avez achetée.',
   cash20:'Prudence : finissez la manche en gardant au moins 20 % de votre argent en dollars (pas en actions).'};
 function pickMission(){
-  const ks = Object.keys(MISSIONS).filter(k => k !== V.mission && (V.manche > 1 || !['sellwin','gain','cash20'].includes(k)));
+  const ks = Object.keys(MISSIONS).filter(k => k !== V.mission && (V.manche > 1 ? k !== 'div3' : !['sellwin','gain','cash20'].includes(k)));
   V.mission = pickOne(ks);
 }
 const roundStats = t => t.r || (t.r = {v0:teamValue(t), n:0, hunt:0, sellwin:0, done:false});
-function startRoundTeams(){ for (const t of teams) t.r = {v0:teamValue(t), n:0, hunt:0, sellwin:0, done:false}; }
+function startRoundTeams(){ for (const t of teams){ t.r = {v0:teamValue(t), n:0, hunt:0, sellwin:0, done:false}; missionCheck(t); } }
 function missionCheck(t, end){
   const m = V.mission, r = roundStats(t); if (!m || r.done) return;
   let ok = false;
@@ -1586,7 +1589,7 @@ function startConfetti(){
 let clients = [], cGame = ssGet('bdlc-game'), cErr = '', gotState = false, lastAlive = 0, lastAliveSeen = 0, connectT0 = 0;
 let myTeam = null; // {id, code}
 const pending = {};
-let busy = false, plMsg = '', plMsgOk = true, plBuilt = '', ntSize = 2;
+let lostAt = 0, busy = false, plMsg = '', plMsgOk = true, plBuilt = '', ntSize = 2;
 let CID = lsGet('bdlc-cid'); if (!CID){ CID = rid() + rid(); lsSet('bdlc-cid', CID); }
 const loadMyTeam = () => { try { myTeam = JSON.parse(lsGet('bdlc-team-' + cGame) || 'null'); } catch(e){ myTeam = null; } };
 const saveMyTeam = t => { myTeam = t; lsSet('bdlc-team-' + cGame, t ? JSON.stringify(t) : null); };
@@ -1596,14 +1599,14 @@ const isConn = () => clients.some(c => c.connected);
 function playerConnect(){
   if (!cGame){ renderPlayer(); return; }
   if (typeof mqtt === 'undefined'){ cErr = 'Le jeu n\'a pas pu se charger complètement. Vérifie internet puis recharge la page.'; renderPlayer(); return; }
-  loadMyTeam(); gotState = false;
+  loadMyTeam(); gotState = false; lostAt = 0; lastAliveSeen = 0;
   connectAll();
 }
 function closeAll(){ for (const c of clients){ try { c.end(true); } catch(e){} } clients = []; }
 function connectAll(){
   closeAll();
   // on garde l'écran actuel et les demandes en cours : elles repartent toutes seules par les nouvelles connexions
-  lastAliveSeen = 0; connectT0 = Date.now();
+  connectT0 = Date.now();
   const base = topicBase(cGame), game = cGame;
   for (const b of BROKERS){
     let c;
@@ -1638,9 +1641,12 @@ function onHostMsg(d, retained){
     // un vieux message gardé par un relais (écran du prof fermé depuis longtemps) : on attend un message « en direct »
     if (retained && !gotState && Date.now() - alive > 120000) return;
     // un message plus vieux, arrivé en retard par un autre relais : on l'ignore
-    if (alive && alive < lastAliveSeen) return;
-    lastAliveSeen = alive; lastAlive = Date.now();
-    V = viewFrom(d.s); teams = Array.isArray(d.teams) ? d.teams : []; gotState = true; cErr = '';
+    // (et la copie gardée par un relais, renvoyée à chaque reconnexion, ne prouve pas que le prof est encore là)
+    if (alive && (alive < lastAliveSeen || (retained && alive === lastAliveSeen))) return;
+    lastAliveSeen = alive; lastAlive = Date.now(); lostAt = 0;
+    const prevKey = gotState && V ? V.status + '/' + V.manche : '';
+    V = viewFrom(d.s);
+    if (prevKey && prevKey !== V.status + '/' + V.manche) plMsg = ''; teams = Array.isArray(d.teams) ? d.teams : []; gotState = true; cErr = '';
     if (myTeam && !teams.some(t => t.id === myTeam.id)){ saveMyTeam(null); plBuilt = ''; }
     renderPlayer();
   } else if (d.type === 'reply'){
@@ -1665,6 +1671,12 @@ function request(m){
 function joinHelp(){
   const secs = (Date.now() - connectT0)/1000;
   if (cErr) return cErr;
+  if (lostAt){
+    const lost = (Date.now() - lostAt)/1000;
+    if (lost < 15) return 'Reconnexion à la partie…';
+    if (!isConn()) return 'Impossible de joindre internet. Vérifie le wifi. Si le wifi de l\'école bloque le jeu, essaie avec les données cellulaires.';
+    return 'L\'écran du prof ne répond plus : il est peut-être fermé ou en veille. On continue d\'essayer…';
+  }
   if (secs < 8) return `Connexion à la partie ${cGame}…`;
   if (!isConn()) return 'Impossible de joindre internet. Vérifie le wifi. Si le wifi de l\'école bloque le jeu, essaie avec les données cellulaires.';
   return `On ne trouve pas la partie ${cGame}. Vérifie : 1) le code écrit au tableau ; 2) l'écran du prof est bien ouvert. On continue de chercher…`;
@@ -1884,7 +1896,7 @@ function renderRecap(tm){
   const nm = s => def(s) ? def(s).name : s;
   const h = `<h2>Bilan de l'équipe « ${esc(tm.name)} »</h2>
     <div class="big num ${R.g>=0?'up':'down'}">${money0(R.v)} · ${pct(R.g)}</div>
-    ${record ? `<p class="rec">Nouveau record pour cet appareil ! (avant : ${pct(prevBest)})</p>` : C.best != null && C.games > 1 ? `<p class="muted">Ton record sur cet appareil : ${pct(C.best)}</p>` : ''}
+    ${record ? `<p class="rec">Nouveau record pour cet appareil ! (avant : ${pct(prevBest)})</p>` : C.best != null && C.games > 1 ? `<p class="muted">Votre record sur cet appareil : ${pct(C.best)}</p>` : ''}
     <p style="margin:10px 0 4px"><b>Vos médailles</b></p>
     <div>${R.medals.map(k => medalHtml(k)).join('')}</div>
     <ul>
@@ -1894,8 +1906,8 @@ function renderRecap(tm){
       <li>${R.n} achat${R.n>1?'s':''} et vente${R.n>1?'s':''} · ${R.div} entreprise${R.div>1?'s':''} différente${R.div>1?'s':''} · missions réussies : ${Object.keys(tm.mis||{}).length} / ${MANCHES()}</li>
       <li>Et si… ? L'action qui a le plus monté pendant la partie : <b>${esc(nm(R.top[0]))}</b> (${pct(R.top[1])}).</li>
     </ul>
-    <div class="defi"><b>Ton défi pour la prochaine partie :</b> ${esc(R.defi)}</div>
-    <p style="margin:12px 0 4px"><b>Ta collection de médailles : ${owned.length} sur ${Object.keys(MEDALS).length}</b>${left ? ` <span class="muted">— encore ${left} à découvrir</span>` : ' <span class="up">— collection complète !</span>'}</p>
+    <div class="defi"><b>Votre défi pour la prochaine partie :</b> ${esc(R.defi)}</div>
+    <p style="margin:12px 0 4px"><b>Votre collection de médailles : ${owned.length} sur ${Object.keys(MEDALS).length}</b>${left ? ` <span class="muted">— encore ${left} à découvrir</span>` : ' <span class="up">— collection complète !</span>'}</p>
     <div>${Object.keys(MEDALS).map(k => medalHtml(k, !C.medals[k])).join('')}</div>`;
   el.hidden = false;
   if (el.dataset.h !== h){ el.dataset.h = h; el.innerHTML = h; }
@@ -1936,13 +1948,14 @@ if (ROLE === 'host'){
   setInterval(() => {
     if (!cGame) return;
     sendUp({type:'ping'});
-    if (gotState && Date.now() - lastAlive > 20000){ gotState = false; connectAll(); cErr = 'L\'écran du prof ne répond plus. Reconnexion…'; renderPlayer(); }
-    else if (!gotState){ if (cErr.startsWith('L\'écran') && Date.now() - connectT0 > 8000) cErr = ''; renderPlayer(); }
+    if (gotState && Date.now() - lastAlive > 20000){ gotState = false; lostAt = Date.now(); cErr = ''; connectAll(); renderPlayer(); }
+    else if (!gotState) renderPlayer();
   }, 4000);
   // en revenant sur l'onglet (téléphone mis en veille…), on se reconnecte tout de suite si besoin
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !cGame) return;
-    if ((gotState && Date.now() - lastAlive > 8000) || (!isConn() && Date.now() - connectT0 > 5000)) connectAll();
+    if (gotState && Date.now() - lastAlive > 8000){ gotState = false; lostAt = Date.now(); cErr = ''; connectAll(); renderPlayer(); }
+    else if (!isConn() && Date.now() - connectT0 > 5000) connectAll();
   });
 }
 })();
