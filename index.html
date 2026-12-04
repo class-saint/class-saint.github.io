@@ -1036,7 +1036,7 @@ function computeRecaps(){
     r.t.recap = {v:Math.round(r.v), g:+r.g.toFixed(2), n:r.n, div:r.div,
       best: r.best && r.best[1] > 0 ? [r.best[0], Math.round(r.best[1])] : null,
       worst: r.worst && r.worst[1] < 0 ? [r.worst[0], Math.round(r.worst[1])] : null,
-      medals:r.m, top:[bs.sym, +bs.ch.toFixed(1)], defi:pickDefi(r), game:GAME};
+      medals:r.m, top:[bs.sym, +bs.ch.toFixed(1)], defi:pickDefi(r), game:GAME, at:Date.now()};
   }
 }
 
@@ -1883,7 +1883,7 @@ function renderRecap(tm){
   const el = $('pRecap'), R = tm.recap;
   if (V.status !== 'fini' || !R){ el.hidden = true; return; }
   // enregistre la partie une seule fois dans la carrière
-  const C = career(), key = (R.game || cGame) + ':' + tm.id;
+  const C = career(), key = (R.game || cGame) + ':' + tm.id + ':' + (R.at || '');
   let record = false, prevBest = C.best;
   if (!C.seen.includes(key)){
     C.seen = C.seen.concat([key]).slice(-50); C.games++;
@@ -1904,7 +1904,7 @@ function renderRecap(tm){
       <li>${R.best ? `Meilleure action : <b>${esc(nm(R.best[0]))}</b>, vous a rapporté <span class="up">${money0(R.best[1])}</span>.` : 'Aucune action ne vous a rapporté d\'argent cette fois.'}</li>
       <li>${R.worst ? `Pire décision : <b>${esc(nm(R.worst[0]))}</b>, vous a fait perdre <span class="down">${money0(-R.worst[1])}</span>.` : 'Aucune action ne vous a fait perdre d\'argent. Bravo !'}</li>
       <li>${R.n} achat${R.n>1?'s':''} et vente${R.n>1?'s':''} · ${R.div} entreprise${R.div>1?'s':''} différente${R.div>1?'s':''} · missions réussies : ${Object.keys(tm.mis||{}).length} / ${MANCHES()}</li>
-      <li>Et si… ? L'action qui a le plus monté pendant la partie : <b>${esc(nm(R.top[0]))}</b> (${pct(R.top[1])}).</li>
+      <li>${R.top[1] > 0 ? `Et si… ? L'action qui a le plus monté pendant la partie : <b>${esc(nm(R.top[0]))}</b> (${pct(R.top[1])}).` : `Toutes les actions ont baissé pendant cette partie. Celle qui a le mieux résisté : <b>${esc(nm(R.top[0]))}</b> (${pct(R.top[1])}).`}</li>
     </ul>
     <div class="defi"><b>Votre défi pour la prochaine partie :</b> ${esc(R.defi)}</div>
     <p style="margin:12px 0 4px"><b>Votre collection de médailles : ${owned.length} sur ${Object.keys(MEDALS).length}</b>${left ? ` <span class="muted">— encore ${left} à découvrir</span>` : ' <span class="up">— collection complète !</span>'}</p>
